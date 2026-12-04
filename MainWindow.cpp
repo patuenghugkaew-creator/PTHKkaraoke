@@ -314,8 +314,9 @@ MainWindow::MainWindow(QWidget *parent) :
         {
             synth->setVoices(settings->value("SynthVoices", 500).toInt());
             synth->setSampleRate(44100);
-            synth->setSincInterpolation(false);
+            synth->setSincInterpolation(settings->value("SynthSinc", true).toBool());   // smooth sample pitch (clear highs)
             synth->setReverbStrong(settings->value("ReverbStrong", false).toBool());
+            synth->setClearSound(settings->value("ClearSound", 1).toInt());   // owner's pick 2026-12-05: light
         }
 
         // floating and fx

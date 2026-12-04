@@ -177,6 +177,10 @@ public:
     void setVolume(InstrumentType t, int volume);
     void setPan(InstrumentType t, int pan);
     void setReverbStrong(bool strong);               // false = tight, true = stronger / longer tail
+    // "Clear sound": a gentle EQ on the main output before the limiter (0 off, 1 light, 2 strong):
+    // high-pass 35 Hz, -2.5 dB at 300 Hz (mud), +1.5 dB at 3.2 kHz (presence), +3 dB shelf from 9 kHz (air)
+    void setClearSound(int mode);
+    int clearSound() const { return clearMode; }
     bool isReverbStrong() const { return reverbStrong; }
     void setReverb(InstrumentType t, int level);   // 0 = dry, 100 = very wet
     double trim(InstrumentType t) { return instMap[t].trimDb; }
@@ -379,6 +383,9 @@ private:
     HDSP masterDspHandle = 0;
     static void CALLBACK masterDspCallback(HDSP handle, DWORD channel, void *buffer, DWORD length, void *user);
     HDSP songLevelHandle = 0;       // SongLevel: one steady gain per song (see Midi/SongLevel.h)
+    int clearMode = 1;
+    QVector<DWORD> clearFx;         // HFX of the clear-sound EQ on mixers[0]
+    void applyClearSound();
     static void CALLBACK songLevelCallback(HDSP handle, DWORD channel, void *buffer, DWORD length, void *user);
     bool sfLoadAll = false;
 

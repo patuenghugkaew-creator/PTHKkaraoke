@@ -310,6 +310,8 @@ bool MidiSynthesizer::open()
             SongLevel::get().prepare(int(ci.freq), int(ci.chans));
             if (!songLevelHandle)
                 songLevelHandle = BASS_ChannelSetDSP(mixers[0].handle, &MidiSynthesizer::songLevelCallback, this, -980);
+            clearFx.clear();          // a new mixer: the old effect handles are gone
+            applyClearSound();
         }
 
     // create midi and bus stream
@@ -370,6 +372,10 @@ void MidiSynthesizer::close()
         BASS_ChannelRemoveDSP(mixers[0].handle, songLevelHandle);
         songLevelHandle = 0;
     }
+    if (!mixers.isEmpty())
+        for (DWORD fx : clearFx)
+            BASS_ChannelRemoveFX(mixers[0].handle, fx);
+    clearFx.clear();
 
     // Clear FX
     for (InstrumentType t : instMap.keys())
@@ -2220,6 +2226,49 @@ void MidiSynthesizer::setSincInterpolation(bool on)
         HSTREAM h = handles[static_cast<InstrumentType>(i)];
         if (h)
             BASS_ChannelFlags(h, on ? BASS_MIDI_SINCINTER : 0, BASS_MIDI_SINCINTER);
+    }
+}
+
+void MidiSynthesizer::setClearSound(int mode)
+{
+    mode = qBound(0, mode, 2);
+    if (mode == clearMode && (mode == 0 || !clearFx.isEmpty()))
+        return;
+    clearMode = mode;
+    applyClearSound();
+}
+
+void MidiSynthesizer::applyClearSound()
+{
+    if (mixers.isEmpty() || !mixers[0].handle)
+        return;
+    for (DWORD fx : clearFx)
+        BASS_ChannelRemoveFX(mixers[0].handle, fx);
+    clearFx.clear();
+    if (clearMode == 0)
+        return;
+    const float k = clearMode == 2 ? 1.6f : 1.0f;
+    struct Band { int type; float freq, gain, q, slope; };
+    const Band bands[] = {
+        { BASS_BFX_BQF_HIGHPASS,   35.0f,  0.0f,      0.707f, 0.0f },   // rumble nobody hears
+        { BASS_BFX_BQF_PEAKINGEQ,  300.0f, -2.5f * k, 0.9f,   0.0f },   // boxy / muddy
+        { BASS_BFX_BQF_PEAKINGEQ,  3200.0f, 1.5f * k, 0.8f,   0.0f },   // presence
+        { BASS_BFX_BQF_HIGHSHELF,  9000.0f, 3.0f * k, 0.0f,   0.7f },   // air
+    };
+    for (const Band &b : bands) {
+        // after the song level (-980), before the master DSP / limiter (-990)
+        const HFX fx = BASS_ChannelSetFX(mixers[0].handle, BASS_FX_BFX_BQF, -985);
+        if (!fx)
+            continue;
+        BASS_BFX_BQF p = {};
+        p.lFilter = b.type;
+        p.fCenter = b.freq;
+        p.fGain = b.gain;
+        p.fQ = b.q;
+        p.fS = b.slope;
+        p.lChannel = BASS_BFX_CHANALL;
+        BASS_FXSetParameters(fx, &p);
+        clearFx << fx;
     }
 }
 

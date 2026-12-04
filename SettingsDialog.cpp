@@ -523,7 +523,7 @@ void SettingsDialog::initDeviceTab()
     connect(ui->sliderBuffer, SIGNAL(valueChanged(int)), this, SLOT(onSliderBufferValueChanged(int)));
 
     // ---- Audio quality -------------------------------------------------------------------------------------
-    // Voices, reverb strength. Sample rate is fixed at 44.1 kHz and the interpolation is linear.
+    // Voices, reverb strength, interpolation (sinc by default). Sample rate is fixed at 44.1 kHz.
     if (QVBoxLayout *vl = qobject_cast<QVBoxLayout *>(ui->groupBox_12->parentWidget()->layout()))
     {
         QGroupBox *box = new QGroupBox(QString::fromUtf8("คุณภาพเสียง"), ui->groupBox_12->parentWidget());
@@ -554,7 +554,31 @@ void SettingsDialog::initDeviceTab()
             synth->setReverbStrong(strong);
             settings->setValue("ReverbStrong", strong);
         });
-        g->addWidget(note, 4, 0, 1, 2);
+        QComboBox *cbSinc = new QComboBox(box);
+        cbSinc->addItem(QString::fromUtf8("คุณภาพสูง เสียงใส (Sinc)"), true);
+        cbSinc->addItem(QString::fromUtf8("แบบเร็ว ประหยัดเครื่อง (Linear)"), false);
+        cbSinc->setCurrentIndex(settings->value("SynthSinc", true).toBool() ? 0 : 1);
+        g->addWidget(new QLabel(QString::fromUtf8("การปรับระดับเสียงซาวด์ฟอนต์ :"), box), 4, 0);
+        g->addWidget(cbSinc, 4, 1);
+        connect(cbSinc, QOverload<int>::of(&QComboBox::activated), this, [this, cbSinc, synth](int i) {
+            const bool on = cbSinc->itemData(i).toBool();
+            synth->setSincInterpolation(on);
+            settings->setValue("SynthSinc", on);
+        });
+        QComboBox *cbClear = new QComboBox(box);
+        cbClear->addItem(QString::fromUtf8("ปิด (เสียงตามซาวด์ฟอนต์)"), 0);
+        cbClear->addItem(QString::fromUtf8("ใสเบา (แนะนำ)"), 1);
+        cbClear->addItem(QString::fromUtf8("ใสชัด"), 2);
+        cbClear->setCurrentIndex(qBound(0, synth->clearSound(), 2));
+        cbClear->setToolTip(QString::fromUtf8("ลดเสียงอู้ย่าน 300 Hz เพิ่มความชัดย่าน 3 kHz และความใสย่านแหลมสูง"));
+        g->addWidget(new QLabel(QString::fromUtf8("โหมดเสียงใส :"), box), 5, 0);
+        g->addWidget(cbClear, 5, 1);
+        connect(cbClear, QOverload<int>::of(&QComboBox::activated), this, [this, cbClear, synth](int i) {
+            const int m = cbClear->itemData(i).toInt();
+            synth->setClearSound(m);
+            settings->setValue("ClearSound", m);
+        });
+        g->addWidget(note, 6, 0, 1, 2);
         g->setColumnStretch(1, 1);
         vl->insertWidget(vl->indexOf(ui->groupBox_12) + 1, box);
         ui->groupBox_12->setVisible(false);   // "Midi Synthesizer" box (32-bit float, effects, latency) is not shown any more; the latency lives in the audio device panel

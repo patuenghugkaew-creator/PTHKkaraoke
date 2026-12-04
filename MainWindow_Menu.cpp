@@ -174,8 +174,9 @@ void MainWindow::applyConfigLive()
         BASS_SetConfig(BASS_CONFIG_BUFFER, synBuf);
 
         synth->setVoices(app.value("SynthVoices", 500).toInt());
-        synth->setSincInterpolation(false);
+        synth->setSincInterpolation(app.value("SynthSinc", true).toBool());
         synth->setReverbStrong(app.value("ReverbStrong", false).toBool());
+        synth->setClearSound(app.value("ClearSound", 1).toInt());
 
         int aout = app.value("SynthDefaultDevice", 1).toInt();
         int asio = app.value("AsioDevice", -1).toInt();
