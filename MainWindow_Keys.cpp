@@ -74,6 +74,9 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
             case Qt::Key_L:             // lock / unlock screen for shops
                 toggleShopLock();
                 return;
+            case Qt::Key_K:             // command palette ("คำสั่งทั้งหมด")
+                showCommandPalette();
+                return;
             case Qt::Key_D:             // drum hold / fill back into the song
                 toggleDrumHold();
                 return;

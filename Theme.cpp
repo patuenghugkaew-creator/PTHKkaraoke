@@ -129,7 +129,7 @@ QString buildStyleSheet(const Colors &c)
 {
     QString css =
         "QToolTip { background-color: @btn; color: @text; border: 1px solid @border; padding: 4px; }"
-        "QMenu { background-color: @base; color: @text; border: 1px solid @border2; border-radius: 10px; padding: 6px; @menuFont }"
+        "QMenu { background-color: @base; color: @text; border: 1px solid @border2; border-radius: 10px; padding: 6px; font-family: 'Leelawadee UI', 'Segoe UI', 'Tahoma', sans-serif; @menuFont }"
         "QMenu::item { padding: @menuPad; border-radius: 5px; }"
         "QMenu::item:selected { background-color: @accent; color: @accentText; }"
         "QMenu::item:disabled { color: @dim; }"

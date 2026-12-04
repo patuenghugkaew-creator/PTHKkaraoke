@@ -44,6 +44,13 @@
 #include <QHBoxLayout>
 #include <QDoubleSpinBox>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QDesktopServices>
+#include <QUrl>
+#include <QPainter>
+#include <QPalette>
+#include "version.h"
+#include "Widgets/MenuIcons.h"
 #include "Dialogs/MapSoundfontDialog.h"
 #include "Dialogs/MultiSoundfontDialog.h"
 #include "Dialogs/MapChannelDialog.h"
@@ -355,6 +362,10 @@ SettingsDialog::SettingsDialog(QWidget *parent, MainWindow *m) :
                 this, SLOT(onChbSfLoadAllToggled(bool)));
     }
 
+    createShortcutsTab();
+    createPortableTab();
+    createBackgroundTab();
+    setupModernSidebar();
 }
 
 SettingsDialog::~SettingsDialog()
@@ -929,6 +940,7 @@ void SettingsDialog::initDeviceTab()
     if (QVBoxLayout *oldLay = qobject_cast<QVBoxLayout *>(ui->tab_4->layout()))
     {
         QWidget *inner = new QWidget;
+        inner->setObjectName(QStringLiteral("settingsPageInner"));
         QVBoxLayout *nl = new QVBoxLayout(inner);
         int ml, mt, mr, mb;
         oldLay->getContentsMargins(&ml, &mt, &mr, &mb);
@@ -957,6 +969,8 @@ void SettingsDialog::initDeviceTab()
         }
 
         FitScrollArea *sa = new FitScrollArea(ui->tab_4);
+        sa->viewport()->setObjectName(QStringLiteral("settingsViewport"));
+        sa->viewport()->setAutoFillBackground(false);
         sa->setWidgetResizable(true);
         sa->setFrameShape(QFrame::NoFrame);
         sa->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -1183,8 +1197,16 @@ void SettingsDialog::addSongFolderRows()
 
     lbMissingFolders = new QLabel;
     lbMissingFolders->setWordWrap(true);
-    lbMissingFolders->setStyleSheet("color: #b91c1c;");
+    lbMissingFolders->setStyleSheet("color: #f87171;");
     ui->verticalLayout_10->addWidget(lbMissingFolders);
+
+    QLabel *duplicateInfo = new QLabel(QString::fromUtf8(
+        "<b>หมายเหตุ — ระบบตรวจสอบเพลงซ้ำ:</b> เพลงซ้ำ = ชื่อเพลง ชื่อศิลปิน คีย์ และขนาดไฟล์ตรงกันทั้งหมด<br>"
+        "<span style='color: #94a3b8;'>ระบบจะเก็บเพลงที่มีรหัสสั้นที่สุด · ไฟล์ต้นฉบับในฮาร์ดดิสก์ไม่ถูกลบ</span>"
+    ), this);
+    duplicateInfo->setWordWrap(true);
+    duplicateInfo->setStyleSheet("background-color: #162032; border: 1px solid #1e293b; border-radius: 6px; padding: 10px 14px; color: #38bdf8; font-size: 10.5pt; margin-top: 6px;");
+    ui->verticalLayout_10->addWidget(duplicateInfo);
 
     // the songs per type, under "จำนวนเพลงทั้งหมด"
     lbCountByType = new QLabel;
@@ -1229,7 +1251,7 @@ void SettingsDialog::markMissingFolders()
             continue;
         const QString p = f.le->text().trimmed();
         const bool bad = !p.isEmpty() && !QDir(p).exists();
-        f.le->setStyleSheet(bad ? "QLineEdit { color: #b91c1c; border: 1px solid #dc2626; }" : QString());
+        f.le->setStyleSheet(bad ? "QLineEdit { color: #fca5a5; border: 1px solid #ef4444; background-color: #2a0f14; }" : QString());
         f.le->setToolTip(bad ? tr("ไม่พบโฟลเดอร์นี้ในเครื่อง") : QString());
         if (bad)
             missing << f.name;
@@ -1302,6 +1324,7 @@ void SettingsDialog::on_upDbUpdateFinished()
     for (QPushButton *b : folderButtons)
         b->setEnabled(true);
     showCountByType();
+    updateSidebarBadge();
 }
 
 void SettingsDialog::on_btnMapChannel_clicked()
@@ -1877,7 +1900,7 @@ void SettingsDialog::onChbSfLoadAllToggled(bool value)
 void SettingsDialog::on_btnSfMap_clicked()
 {
     MidiSynthesizer *synth = mainWin->midiPlayer()->midiSynthesizer();
-    MultiSoundfontDialog dlg(this, synth);
+    MultiSoundfontDialog dlg(parentWidget(), synth);
     dlg.exec();
     // the files may have been added / removed / imported there
     ui->listsfFiles->clear();
@@ -1891,7 +1914,7 @@ void SettingsDialog::on_btnEq_clicked()
 
     MidiSynthesizer *synth = mainWin->midiPlayer()->midiSynthesizer();
 
-    Equalizer31BandDialog eqdlg(this, synth->equalizer31BandFXs());
+    Equalizer31BandDialog eqdlg(parentWidget(), synth->equalizer31BandFXs());
     eqdlg.setModal(true);
     eqdlg.adjustSize();
     eqdlg.setFixedSize(eqdlg.size());
@@ -1910,7 +1933,7 @@ void SettingsDialog::on_btnChorus_clicked()
 
     MidiSynthesizer *synth = mainWin->midiPlayer()->midiSynthesizer();
 
-    Chorus2Dialog crDlg(this, synth->chorusFXs());
+    Chorus2Dialog crDlg(parentWidget(), synth->chorusFXs());
     crDlg.setModal(true);
     crDlg.adjustSize();
     crDlg.setFixedSize(crDlg.size());
@@ -1929,7 +1952,7 @@ void SettingsDialog::on_btnReverb_clicked()
 
     MidiSynthesizer *synth = mainWin->midiPlayer()->midiSynthesizer();
 
-    Reverb2Dialog rvDlg(this, synth->reverbFXs());
+    Reverb2Dialog rvDlg(parentWidget(), synth->reverbFXs());
     rvDlg.setModal(true);
     rvDlg.adjustSize();
     rvDlg.setFixedSize(rvDlg.size());
@@ -1944,4 +1967,618 @@ void SettingsDialog::on_btnReverb_clicked()
 void SettingsDialog::on_btnClose_clicked()
 {
     close();
+}
+
+void SettingsDialog::updateSidebarBadge()
+{
+    if (!sidebarList)
+        return;
+    for (int i = 0; i < sidebarList->count(); ++i) {
+        QListWidgetItem *it = sidebarList->item(i);
+        if (it->data(Qt::UserRole).toInt() == 2) { // ฐานข้อมูลเพลง
+            const int count = db ? db->count() : 0;
+            const QString countStr = QLocale(QLocale::English).toString(count);
+            it->setText(QString::fromUtf8("คลังเพลง  (%1)").arg(countStr));
+            break;
+        }
+    }
+}
+
+void SettingsDialog::wrapTabScroll(QWidget *tabPage)
+{
+    if (!tabPage || !tabPage->layout())
+        return;
+    QLayout *oldLay = tabPage->layout();
+    if (oldLay->count() == 1 && qobject_cast<QScrollArea *>(oldLay->itemAt(0)->widget()))
+        return;
+
+    QWidget *inner = new QWidget(tabPage);
+    inner->setObjectName(QStringLiteral("settingsPageInner"));
+    QVBoxLayout *nl = new QVBoxLayout(inner);
+    int ml, mt, mr, mb;
+    oldLay->getContentsMargins(&ml, &mt, &mr, &mb);
+    nl->setContentsMargins(qMax(ml, 12), qMax(mt, 10), qMax(mr, 14), qMax(mb, 12));
+    nl->setSpacing(qMax(oldLay->spacing(), 10));
+    while (oldLay->count() > 0)
+        nl->addItem(oldLay->takeAt(0));
+    delete oldLay;
+
+    std::function<void(QLayout *)> reparent = [&](QLayout *l) {
+        for (int i = 0; i < l->count(); ++i) {
+            QLayoutItem *it = l->itemAt(i);
+            if (QWidget *w = it->widget()) {
+                w->setParent(inner);
+                w->show();
+            } else if (QLayout *sub = it->layout()) {
+                reparent(sub);
+            }
+        }
+    };
+    reparent(nl);
+
+    QScrollArea *sa = new QScrollArea(tabPage);
+    sa->setWidgetResizable(true);
+    sa->setFrameShape(QFrame::NoFrame);
+    sa->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    sa->viewport()->setObjectName(QStringLiteral("settingsViewport"));
+    sa->viewport()->setAutoFillBackground(false);
+    sa->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; }"));
+    sa->setWidget(inner);
+    inner->show();
+
+    QVBoxLayout *tl = new QVBoxLayout(tabPage);
+    tl->setContentsMargins(0, 0, 0, 0);
+    tl->addWidget(sa);
+}
+
+void SettingsDialog::createShortcutsTab()
+{
+    QWidget *w = new QWidget();
+    QVBoxLayout *vl = new QVBoxLayout(w);
+    vl->setContentsMargins(0, 0, 0, 0);
+
+    QScrollArea *sa = new QScrollArea(w);
+    sa->setWidgetResizable(true);
+    sa->setFrameShape(QFrame::NoFrame);
+    sa->viewport()->setObjectName(QStringLiteral("settingsViewport"));
+    sa->viewport()->setAutoFillBackground(false);
+    sa->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; }"));
+
+    QWidget *inner = new QWidget();
+    inner->setObjectName(QStringLiteral("settingsPageInner"));
+    QVBoxLayout *il = new QVBoxLayout(inner);
+    il->setContentsMargins(14, 12, 18, 14);
+    il->setSpacing(14);
+
+    QLabel *head = new QLabel(
+        QString::fromUtf8(
+            "<div style='margin-bottom: 4px;'>"
+            "<b style='font-size: 14pt; color: #f8fafc;'>ปุ่มลัดทั้งหมด (Keyboard Shortcuts)</b><br>"
+            "<span style='font-size: 10.5pt; color: #94a3b8;'>ใช้ได้เมื่อไม่มีหน้าต่างอื่นเปิดอยู่ · "
+            "คลิกขวาที่ไหนก็ได้เพื่อดูเมนู หรือกด <b>Ctrl + K</b> เพื่อเปิดหน้าต่างคำสั่งทั้งหมด</span>"
+            "</div>"
+        ), inner);
+    head->setTextFormat(Qt::RichText);
+    head->setWordWrap(true);
+    il->addWidget(head);
+
+    auto makeCard = [](const QString &title, const QString &htmlRows, QWidget *parent) {
+        QGroupBox *box = new QGroupBox(title, parent);
+        QVBoxLayout *bl = new QVBoxLayout(box);
+        bl->setContentsMargins(14, 18, 14, 14);
+        QLabel *lbl = new QLabel(box);
+        lbl->setTextFormat(Qt::RichText);
+        lbl->setWordWrap(true);
+        lbl->setText(
+            QString::fromUtf8(
+                "<style>"
+                ".key { background-color: #1e293b; color: #f8fafc; border: 1px solid #475569; "
+                "       border-radius: 4px; padding: 3px 9px; font-weight: bold; }"
+                "td { padding-top: 6px; padding-bottom: 6px; color: #f1f5f9; font-size: 11pt; }"
+                "</style>"
+                "<table cellpadding='4' cellspacing='0' style='width: 100%;'>%1</table>"
+            ).arg(htmlRows)
+        );
+        bl->addWidget(lbl);
+        return box;
+    };
+
+    // Verified against MainWindow.cpp (F1 help) & MainWindow_Keys.cpp
+    const QString singRows = QString::fromUtf8(
+        "<tr><td width='190'><span class='key'>F5</span>  <span class='key'>F6</span>  <span class='key'>F7</span></td><td><b>เล่น / พัก / หยุด</b></td></tr>"
+        "<tr><td><span class='key'>F8</span>  <span class='key'>F9</span></td><td><b>เพลงก่อนหน้า / ข้ามไปเพลงถัดไป</b></td></tr>"
+        "<tr><td><span class='key'>Home</span></td><td><b>เริ่มเพลงนี้ใหม่ตั้งแต่ต้น</b></td></tr>"
+        "<tr><td><span class='key'>End</span></td><td><b>จบเพลง</b> แบบค่อย ๆ เบาลงแล้วไปเพลงถัดไป</td></tr>"
+        "<tr><td><span class='key'>*</span></td><td><b>ตัด / คืนเสียงร้องนำ</b> (Vocal Cut / AI)</td></tr>"
+        "<tr><td><span class='key'>Insert</span>  <span class='key'>Delete</span></td><td><b>ขึ้นคีย์ / ลงคีย์</b> (Transpose ทุกชนิดเพลง)</td></tr>"
+        "<tr><td><span class='key'>Page Up</span>  <span class='key'>Page Down</span></td><td><b>เร็วขึ้น / ช้าลง</b> (เพลง MIDI · กด Shift = ทีละ 5)</td></tr>"
+        "<tr><td><span class='key'>Ctrl</span> + <span class='key'>↑</span>  <span class='key'>↓</span></td><td><b>เพิ่ม / ลดเสียงหลัก</b></td></tr>"
+        "<tr><td><span class='key'>Alt</span> + <span class='key'>↑</span>  <span class='key'>↓</span></td><td><b>ปรับความดังเฉพาะเพลงนี้</b> (จำไว้ครั้งหน้า)</td></tr>"
+        "<tr><td><span class='key'>Ctrl</span> + <span class='key'>D</span>  /  <span class='key'>Pause</span></td><td><b>ค้างจังหวะกลอง</b> / ส่งเข้าเพลงต่อ (เพลง MIDI)</td></tr>"
+        "<tr><td><span class='key'>F4</span>  /  <span class='key'>F11</span></td><td><b>เปิด-ปิด โหมดเมดเลย์</b> / ตั้งค่าเมดเลย์</td></tr>"
+        "<tr><td><span class='key'>Alt</span> + <span class='key'>1..9</span></td><td><b>แป้นเสียงเชียร์</b> (Alt+0 ชุดถัดไป · Alt+Backspace หยุดหมด)</td></tr>"
+        "<tr><td><span class='key'>F12</span></td><td><b>อัดเสียงร้อง</b> (ดนตรี + ไมค์ เป็นไฟล์ WAV)</td></tr>"
+    );
+    il->addWidget(makeCard(QString::fromUtf8("ระหว่างร้อง (ใช้บ่อยที่สุด)"), singRows, inner));
+
+    const QString searchRows = QString::fromUtf8(
+        "<tr><td width='190'><span class='key'>พิมพ์ชื่อเพลง</span></td><td><b>ค้นหาเพลง</b> จากชื่อ / ศิลปิน / เนื้อร้อง / รหัส</td></tr>"
+        "<tr><td><span class='key'>↑</span>  <span class='key'>↓</span>  <span class='key'>Enter</span></td><td><b>เลือกเพลงในคิวหรือผลค้นหา</b> แล้วเล่น / ต่อคิว</td></tr>"
+        "<tr><td><span class='key'>Space</span></td><td><b>แสดงรายละเอียดเพลงที่เล่นอยู่</b></td></tr>"
+        "<tr><td><span class='key'>Delete</span></td><td><b>เอาออกจากคิว</b> (เมื่อเปิดรายการคิวเพลง)</td></tr>"
+        "<tr><td><span class='key'>+</span>  <span class='key'>−</span></td><td><b>เลื่อนลำดับเพลงในคิว</b> ขึ้น / ลง</td></tr>"
+        "<tr><td><span class='key'>Ctrl</span> + <span class='key'>←</span> <span class='key'>→</span> / <span class='key'>↑</span> <span class='key'>↓</span></td><td><b>ตั้งความเร็ว / คีย์</b> ของเพลงในคิวก่อนเล่น</td></tr>"
+        "<tr><td><span class='key'>Ctrl</span> + <span class='key'>S</span> / <span class='key'>O</span></td><td><b>บันทึก / เปิด รายการคิวเพลง</b></td></tr>"
+        "<tr><td><span class='key'>Ctrl</span> + <span class='key'>Delete</span></td><td><b>ลบเพลงออกจากคลังเพลง</b> (ถามยืนยันก่อน)</td></tr>"
+    );
+    il->addWidget(makeCard(QString::fromUtf8("ค้นหาเพลงและคิวเพลง"), searchRows, inner));
+
+    const QString systemRows = QString::fromUtf8(
+        "<tr><td width='190'><span class='key'>Ctrl</span> + <span class='key'>K</span></td><td><b>คำสั่งทั้งหมด (Command Palette)</b> ค้นหาทุกเมนู</td></tr>"
+        "<tr><td><span class='key'>F10</span></td><td><b>ค้นหาเพลง YouTube</b> แล้วเล่นสดหรือเข้าคิว</td></tr>"
+        "<tr><td><span class='key'>F2</span>  /  <span class='key'>F3</span></td><td><b>เพิ่มเพลงโปรด / เปิดรายการเพลงโปรดและประวัติ</b></td></tr>"
+        "<tr><td><span class='key'>Ctrl</span> + <span class='key'>L</span></td><td><b>ล็อกหน้าจอสำหรับร้าน</b> (Shop Mode)</td></tr>"
+        "<tr><td><span class='key'>ดับเบิลคลิกบนจอ</span></td><td><b>สลับเต็มจอ / หน้าต่างปกติ</b></td></tr>"
+        "<tr><td><span class='key'>F1</span></td><td><b>เปิดคู่มือการใช้งาน</b></td></tr>"
+    );
+    il->addWidget(makeCard(QString::fromUtf8("คำสั่ง เมนู และหน้าจอ"), systemRows, inner));
+
+    il->addStretch(1);
+    sa->setWidget(inner);
+    vl->addWidget(sa);
+
+    ui->tabWidget->addTab(w, QString::fromUtf8("ปุ่มลัด"));
+}
+
+void SettingsDialog::createPortableTab()
+{
+    QWidget *w = new QWidget();
+    QVBoxLayout *vl = new QVBoxLayout(w);
+    vl->setContentsMargins(0, 0, 0, 0);
+
+    QScrollArea *sa = new QScrollArea(w);
+    sa->setWidgetResizable(true);
+    sa->setFrameShape(QFrame::NoFrame);
+    sa->viewport()->setObjectName(QStringLiteral("settingsViewport"));
+    sa->viewport()->setAutoFillBackground(false);
+    sa->setStyleSheet(QStringLiteral("QScrollArea { background: transparent; border: none; }"));
+
+    QWidget *inner = new QWidget();
+    inner->setObjectName(QStringLiteral("settingsPageInner"));
+    QVBoxLayout *il = new QVBoxLayout(inner);
+    il->setContentsMargins(14, 12, 18, 14);
+    il->setSpacing(14);
+
+    QLabel *head = new QLabel(
+        QString::fromUtf8(
+            "<div style='margin-bottom: 4px;'>"
+            "<b style='font-size: 14pt; color: #f8fafc;'>ไดรฟ์พกพาและไฟล์ข้อมูล</b><br>"
+            "<span style='font-size: 10.5pt; color: #94a3b8;'>สร้าง Flash Drive พกพา และตรวจสอบที่อยู่ไฟล์ข้อมูลของโปรแกรม</span>"
+            "</div>"
+        ), inner);
+    head->setTextFormat(Qt::RichText);
+    head->setWordWrap(true);
+    il->addWidget(head);
+
+    QGroupBox *boxPort = new QGroupBox(QString::fromUtf8("สร้างไดรฟ์พกพา (Flash Drive / External HD)"), inner);
+    QVBoxLayout *bpl = new QVBoxLayout(boxPort);
+    bpl->setContentsMargins(14, 18, 14, 14);
+    QLabel *portDesc = new QLabel(
+        QString::fromUtf8("คัดลอกโปรแกรม การตั้งค่า คลังเพลง ซาวด์ฟอนต์ และ VST ลงแฟลชไดรฟ์ "
+                          "นำไปเสียบเล่นกับคอมพิวเตอร์เครื่องอื่นได้ทันทีโดยไม่ต้องติดตั้งใหม่"), boxPort);
+    portDesc->setWordWrap(true);
+    portDesc->setStyleSheet(QStringLiteral("color: #cbd5e1; font-size: 11pt;"));
+    QPushButton *btnOpenPort = new QPushButton(QString::fromUtf8("เปิดเครื่องมือสร้างไดรฟ์พกพา..."), boxPort);
+    btnOpenPort->setIcon(MenuIcons::make(MenuIcons::Download));
+    btnOpenPort->setMinimumHeight(40);
+    btnOpenPort->setStyleSheet(QStringLiteral("background-color: #0284c7; color: white; font-weight: bold; font-size: 11pt;"));
+    connect(btnOpenPort, &QPushButton::clicked, this, [this]() {
+        mainWin->openPortableDrive();
+    });
+    bpl->addWidget(portDesc);
+    bpl->addSpacing(8);
+    bpl->addWidget(btnOpenPort);
+    il->addWidget(boxPort);
+
+    QGroupBox *boxFolders = new QGroupBox(QString::fromUtf8("ที่อยู่ไฟล์ข้อมูลของโปรแกรม"), inner);
+    QGridLayout *fgl = new QGridLayout(boxFolders);
+    fgl->setContentsMargins(14, 18, 14, 14);
+    fgl->setSpacing(10);
+
+    fgl->addWidget(new QLabel(QString::fromUtf8("โฟลเดอร์โปรแกรม:"), boxFolders), 0, 0);
+    QLineEdit *leAppDir = new QLineEdit(QDir::toNativeSeparators(QApplication::applicationDirPath()), boxFolders);
+    leAppDir->setReadOnly(true);
+    fgl->addWidget(leAppDir, 0, 1);
+
+    fgl->addWidget(new QLabel(QString::fromUtf8("ฐานข้อมูลเพลง:"), boxFolders), 1, 0);
+    QLineEdit *leDbFile = new QLineEdit(QDir::toNativeSeparators(Config::DATABASE_FILE_PATH), boxFolders);
+    leDbFile->setReadOnly(true);
+    fgl->addWidget(leDbFile, 1, 1);
+
+    fgl->addWidget(new QLabel(QString::fromUtf8("ไฟล์ตั้งค่าระบบ:"), boxFolders), 2, 0);
+    QLineEdit *leCfgFile = new QLineEdit(QDir::toNativeSeparators(Config::CONFIG_APP_FILE_PATH), boxFolders);
+    leCfgFile->setReadOnly(true);
+    fgl->addWidget(leCfgFile, 2, 1);
+
+    QPushButton *btnOpenFolder = new QPushButton(QString::fromUtf8("เปิดโฟลเดอร์โปรแกรมใน Windows Explorer"), boxFolders);
+    btnOpenFolder->setIcon(MenuIcons::make(MenuIcons::Open));
+    btnOpenFolder->setMinimumHeight(38);
+    connect(btnOpenFolder, &QPushButton::clicked, this, []() {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QApplication::applicationDirPath()));
+    });
+    fgl->addWidget(btnOpenFolder, 3, 0, 1, 2);
+    il->addWidget(boxFolders);
+
+    il->addStretch(1);
+    sa->setWidget(inner);
+    vl->addWidget(sa);
+
+    ui->tabWidget->addTab(w, QString::fromUtf8("ไดรฟ์พกพา"));
+}
+
+void SettingsDialog::createBackgroundTab()
+{
+    QWidget *w = new QWidget();
+    QVBoxLayout *vl = new QVBoxLayout(w);
+    vl->setContentsMargins(14, 12, 18, 14);
+    vl->setSpacing(12);
+
+    QLabel *head = new QLabel(
+        QString::fromUtf8(
+            "<div style='margin-bottom: 4px;'>"
+            "<b style='font-size: 14pt; color: #f8fafc;'>พื้นหลังหน้าจอ (Background)</b><br>"
+            "<span style='font-size: 10.5pt; color: #94a3b8;'>เลือกแสดงเป็นสีพื้น รูปภาพ สไลด์ภาพหลายรูป หรือวิดีโอพื้นหลัง</span>"
+            "</div>"
+        ), w);
+    head->setTextFormat(Qt::RichText);
+    head->setWordWrap(true);
+    vl->addWidget(head);
+
+    if (ui->groupBox_9 && ui->verticalLayout_2) {
+        ui->verticalLayout_2->removeWidget(ui->groupBox_9);
+        ui->groupBox_9->setParent(w);
+        vl->addWidget(ui->groupBox_9);
+    }
+    vl->addStretch(1);
+
+    ui->tabWidget->addTab(w, QString::fromUtf8("พื้นหลัง"));
+    wrapTabScroll(w);
+}
+
+static void applySettingsDarkPalette(QWidget *w)
+{
+    QPalette p;
+    p.setColor(QPalette::Window, QColor("#0f172a"));
+    p.setColor(QPalette::WindowText, QColor("#f1f5f9"));
+    p.setColor(QPalette::Base, QColor("#070b14"));
+    p.setColor(QPalette::AlternateBase, QColor("#131c2e"));
+    p.setColor(QPalette::ToolTipBase, QColor("#1e293b"));
+    p.setColor(QPalette::ToolTipText, QColor("#f8fafc"));
+    p.setColor(QPalette::Text, QColor("#f8fafc"));
+    p.setColor(QPalette::Button, QColor("#1e293b"));
+    p.setColor(QPalette::ButtonText, QColor("#f8fafc"));
+    p.setColor(QPalette::BrightText, QColor("#ffffff"));
+    p.setColor(QPalette::Link, QColor("#38bdf8"));
+    p.setColor(QPalette::Highlight, QColor("#0284c7"));
+    p.setColor(QPalette::HighlightedText, QColor("#ffffff"));
+    p.setColor(QPalette::Light, QColor("#334155"));
+    p.setColor(QPalette::Midlight, QColor("#1e293b"));
+    p.setColor(QPalette::Mid, QColor("#334155"));
+    p.setColor(QPalette::Dark, QColor("#475569"));
+    p.setColor(QPalette::Shadow, QColor("#020617"));
+    p.setColor(QPalette::Disabled, QPalette::Text, QColor("#64748b"));
+    p.setColor(QPalette::Disabled, QPalette::WindowText, QColor("#64748b"));
+    p.setColor(QPalette::Disabled, QPalette::ButtonText, QColor("#64748b"));
+    w->setPalette(p);
+}
+
+static QString settingsWhiteArrowPath()
+{
+    const QString dir = QDir::tempPath() + QStringLiteral("/PTHKKaraokeTheme");
+    QDir().mkpath(dir);
+    const QString file = dir + QStringLiteral("/settings-combo-arrow-light.png");
+    if (!QFile::exists(file)) {
+        QPixmap pm(16, 16);
+        pm.fill(Qt::transparent);
+        QPainter g(&pm);
+        g.setRenderHint(QPainter::Antialiasing, true);
+        QPen pen(QColor("#cbd5e1"), 2.4);
+        pen.setCapStyle(Qt::RoundCap);
+        pen.setJoinStyle(Qt::RoundJoin);
+        g.setPen(pen);
+        g.drawPolyline(QPolygonF() << QPointF(3.5, 6.0) << QPointF(8.0, 10.5) << QPointF(12.5, 6.0));
+        pm.save(file, "PNG");
+    }
+    return file;
+}
+
+void SettingsDialog::setupModernSidebar()
+{
+    this->setObjectName(QStringLiteral("SettingsDialog"));
+    this->setWindowTitle(QString::fromUtf8("ตั้งค่า - PTHK Karaoke"));
+    this->setMinimumSize(900, 580);
+    this->resize(960, 650);
+    applySettingsDarkPalette(this);
+
+    const QString arrowPng = settingsWhiteArrowPath();
+
+    // Scoped exclusively to #SettingsDialog so child dialogs (MultiSoundfontDialog, EQ, etc.)
+    // keep the user's app Theme cleanly without inheriting broken half-dark styles.
+    QString qss = QStringLiteral(
+        "#SettingsDialog, #SettingsDialog * { font-family: 'Leelawadee UI', 'Segoe UI', 'Tahoma', sans-serif; }"
+        "#SettingsDialog {"
+        "  background-color: #0b1120;"
+        "  color: #f1f5f9;"
+        "  font-size: 11pt;"
+        "}"
+        "#SettingsDialog QListWidget#settingsSidebar {"
+        "  background-color: #070b14;"
+        "  border: 1px solid #1e293b;"
+        "  border-radius: 8px;"
+        "  padding: 6px;"
+        "  outline: none;"
+        "  color: #cbd5e1;"
+        "  font-size: 11pt;"
+        "}"
+        "#SettingsDialog QListWidget#settingsSidebar::item {"
+        "  height: 44px;"
+        "  padding-left: 10px;"
+        "  padding-right: 10px;"
+        "  border-radius: 6px;"
+        "  margin-bottom: 3px;"
+        "}"
+        "#SettingsDialog QListWidget#settingsSidebar::item:hover {"
+        "  background-color: #162032;"
+        "  color: #ffffff;"
+        "}"
+        "#SettingsDialog QListWidget#settingsSidebar::item:selected {"
+        "  background-color: #1e293b;"
+        "  color: #38bdf8;"
+        "  border-left: 4px solid #38bdf8;"
+        "  font-weight: bold;"
+        "}"
+        "#SettingsDialog QLineEdit#sidebarSearch {"
+        "  background-color: #070b14;"
+        "  border: 1px solid #334155;"
+        "  border-radius: 6px;"
+        "  padding: 8px 12px;"
+        "  color: #f8fafc;"
+        "  font-size: 11pt;"
+        "}"
+        "#SettingsDialog QLineEdit#sidebarSearch:focus {"
+        "  border: 1px solid #38bdf8;"
+        "  background-color: #0f172a;"
+        "}"
+        "#SettingsDialog QTabWidget::pane {"
+        "  border: 1px solid #1e293b;"
+        "  background-color: #0f172a;"
+        "  border-radius: 8px;"
+        "  padding: 6px;"
+        "}"
+        "#SettingsDialog QTabWidget > QStackedWidget > QWidget,"
+        "#SettingsDialog QScrollArea,"
+        "#SettingsDialog #settingsViewport,"
+        "#SettingsDialog #settingsPageInner {"
+        "  background-color: #0f172a;"
+        "  color: #f1f5f9;"
+        "}"
+        "#SettingsDialog QFrame[frameShape=\"6\"], #SettingsDialog QFrame[frameShape=\"1\"] {"
+        "  background-color: #070b14;"
+        "  border: 1px solid #1e293b;"
+        "  border-radius: 6px;"
+        "}"
+        "#SettingsDialog QGroupBox {"
+        "  background-color: #131c2e;"
+        "  border: 1px solid #1e293b;"
+        "  border-radius: 8px;"
+        "  margin-top: 18px;"
+        "  padding: 16px 12px 12px 12px;"
+        "  font-weight: bold;"
+        "  color: #38bdf8;"
+        "  font-size: 11pt;"
+        "}"
+        "#SettingsDialog QGroupBox::title {"
+        "  subcontrol-origin: margin;"
+        "  subcontrol-position: top left;"
+        "  left: 14px;"
+        "  padding: 0 8px;"
+        "  color: #38bdf8;"
+        "}"
+        "#SettingsDialog QLabel, #SettingsDialog QCheckBox, #SettingsDialog QRadioButton {"
+        "  color: #f1f5f9;"
+        "  background-color: transparent;"
+        "  font-size: 11pt;"
+        "}"
+        "#SettingsDialog QLabel:disabled, #SettingsDialog QCheckBox:disabled, #SettingsDialog QRadioButton:disabled {"
+        "  color: #64748b;"
+        "}"
+        "#SettingsDialog QCheckBox, #SettingsDialog QRadioButton { spacing: 8px; padding: 2px 0; }"
+        "#SettingsDialog QCheckBox::indicator {"
+        "  width: 17px; height: 17px; border: 1px solid #475569; border-radius: 4px; background-color: #070b14;"
+        "}"
+        "#SettingsDialog QCheckBox::indicator:hover { border-color: #38bdf8; }"
+        "#SettingsDialog QCheckBox::indicator:checked {"
+        "  background-color: #0284c7; border-color: #38bdf8; image: url(:/Icons/check_white.png);"
+        "}"
+        "#SettingsDialog QRadioButton::indicator {"
+        "  width: 15px; height: 15px; border: 1px solid #475569; border-radius: 8px; background-color: #070b14;"
+        "}"
+        "#SettingsDialog QRadioButton::indicator:hover { border-color: #38bdf8; }"
+        "#SettingsDialog QRadioButton::indicator:checked {"
+        "  border-color: #38bdf8;"
+        "  background-color: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5,"
+        "    stop:0 #ffffff, stop:0.4 #ffffff, stop:0.5 #0284c7, stop:1 #0284c7);"
+        "}"
+        "#SettingsDialog QLineEdit, #SettingsDialog QSpinBox, #SettingsDialog QDoubleSpinBox, #SettingsDialog QComboBox {"
+        "  background-color: #070b14;"
+        "  border: 1px solid #334155;"
+        "  border-radius: 6px;"
+        "  padding: 5px 10px;"
+        "  color: #f8fafc;"
+        "  font-size: 11pt;"
+        "  min-height: 24px;"
+        "}"
+        "#SettingsDialog QLineEdit:focus, #SettingsDialog QSpinBox:focus, #SettingsDialog QDoubleSpinBox:focus, #SettingsDialog QComboBox:focus {"
+        "  border: 1px solid #38bdf8;"
+        "  background-color: #0f172a;"
+        "}"
+        "#SettingsDialog QComboBox::drop-down {"
+        "  subcontrol-origin: padding; subcontrol-position: center right; width: 26px;"
+        "  border: none; border-left: 1px solid #334155; background: transparent;"
+        "}"
+        "#SettingsDialog QComboBox::down-arrow { image: url(\"@ARROW\"); width: 14px; height: 14px; }"
+        "#SettingsDialog QComboBox QAbstractItemView {"
+        "  background-color: #070b14;"
+        "  color: #f8fafc;"
+        "  border: 1px solid #334155;"
+        "  selection-background-color: #0284c7;"
+        "  selection-color: #ffffff;"
+        "  outline: none;"
+        "}"
+        "#SettingsDialog QPushButton {"
+        "  background-color: #1e293b;"
+        "  border: 1px solid #334155;"
+        "  border-radius: 6px;"
+        "  color: #f8fafc;"
+        "  padding: 6px 14px;"
+        "  font-size: 10.5pt;"
+        "  font-weight: bold;"
+        "  min-height: 26px;"
+        "}"
+        "#SettingsDialog QPushButton:hover { background-color: #334155; border-color: #475569; }"
+        "#SettingsDialog QPushButton:pressed { background-color: #0f172a; }"
+        "#SettingsDialog QPushButton:disabled { color: #64748b; background-color: #0f172a; border-color: #1e293b; }"
+        "#SettingsDialog QListWidget, #SettingsDialog QTreeView, #SettingsDialog QTableView {"
+        "  background-color: #070b14;"
+        "  border: 1px solid #1e293b;"
+        "  border-radius: 6px;"
+        "  color: #f1f5f9;"
+        "  font-size: 10.5pt;"
+        "}"
+        "#SettingsDialog QProgressBar {"
+        "  background-color: #070b14;"
+        "  border: 1px solid #1e293b;"
+        "  border-radius: 6px;"
+        "  text-align: center;"
+        "  color: #ffffff;"
+        "  font-weight: bold;"
+        "}"
+        "#SettingsDialog QProgressBar::chunk { background-color: #0284c7; border-radius: 5px; }"
+        "#SettingsDialog QScrollBar:vertical { background: #070b14; width: 8px; border-radius: 4px; }"
+        "#SettingsDialog QScrollBar::handle:vertical { background: #334155; min-height: 24px; border-radius: 4px; }"
+        "#SettingsDialog QScrollBar::handle:vertical:hover { background: #475569; }"
+        "#SettingsDialog QScrollBar:horizontal { background: #070b14; height: 8px; border-radius: 4px; }"
+        "#SettingsDialog QScrollBar::handle:horizontal { background: #334155; min-width: 24px; border-radius: 4px; }"
+    );
+    qss.replace(QStringLiteral("@ARROW"), arrowPng);
+    this->setStyleSheet(qss);
+
+    // Hide old tab bar and make all dense tabs scrollable so nothing clips at 11pt
+    ui->tabWidget->tabBar()->hide();
+    ui->tabWidget->setDocumentMode(true);
+    wrapTabScroll(ui->tab);
+    wrapTabScroll(ui->tab_2);
+    wrapTabScroll(ui->tab_3);
+    wrapTabScroll(ui->tab_5);
+
+    // Left Sidebar
+    QWidget *sidebarWidget = new QWidget(this);
+    sidebarWidget->setFixedWidth(250);
+    QVBoxLayout *sideLay = new QVBoxLayout(sidebarWidget);
+    sideLay->setContentsMargins(0, 0, 8, 0);
+    sideLay->setSpacing(8);
+
+    sidebarSearch = new QLineEdit(sidebarWidget);
+    sidebarSearch->setObjectName(QStringLiteral("sidebarSearch"));
+    sidebarSearch->setPlaceholderText(QString::fromUtf8("ค้นหาการตั้งค่า..."));
+    sidebarSearch->setClearButtonEnabled(true);
+    sideLay->addWidget(sidebarSearch);
+
+    sidebarList = new QListWidget(sidebarWidget);
+    sidebarList->setObjectName(QStringLiteral("settingsSidebar"));
+    sidebarList->setFocusPolicy(Qt::NoFocus);
+    sidebarList->setIconSize(QSize(20, 20));
+    sideLay->addWidget(sidebarList, 1);
+
+    QLabel *verLabel = new QLabel(QString::fromUtf8("PTHK Karaoke  v%1").arg(QString::fromUtf8(VER_FILEVERSION_STR)), sidebarWidget);
+    verLabel->setStyleSheet(QStringLiteral("color: #64748b; font-size: 9.5pt; padding-left: 6px;"));
+    sideLay->addWidget(verLabel);
+
+    struct NavItem { MenuIcons::Kind icon; QString text; int tabIndex; QString keywords; };
+    const QList<NavItem> navItems = {
+        { MenuIcons::Settings,  QString::fromUtf8("ตั้งค่าทั่วไป"),          0, QString::fromUtf8("ทั่วไป เล่น ลบ เวลา อัปเดต general play playlist update") },
+        { MenuIcons::Open,      QString::fromUtf8("คลังเพลง"),                2, QString::fromUtf8("คลังเพลง ฐานข้อมูล เพลง ncn emk hnk kar sib video mp3 สแกน ซ้ำ songs database scan") },
+        { MenuIcons::Speaker,   QString::fromUtf8("เสียงออกและอุปกรณ์"),     3, QString::fromUtf8("อุปกรณ์ เสียง asio driver output ลำโพง buffer latency device audio") },
+        { MenuIcons::Soundfont, QString::fromUtf8("ซาวด์ฟอนต์"),              4, QString::fromUtf8("ซาวด์ฟอนต์ soundfont sf2 sf3 synth มิดี้ midi eq reverb chorus") },
+        { MenuIcons::Book,      QString::fromUtf8("เนื้อร้อง"),               1, QString::fromUtf8("เนื้อร้อง เนื้อเพลง ฟอนต์ สี ตัวอักษร ปาด ขอบ lyrics font color") },
+        { MenuIcons::Video,     QString::fromUtf8("พื้นหลัง"),                7, QString::fromUtf8("พื้นหลัง สี รูป สไลด์ วิดีโอ background image color slideshow video") },
+        { MenuIcons::Help,      QString::fromUtf8("ปุ่มลัด"),                 5, QString::fromUtf8("ปุ่มลัด คีย์ลัด คีย์ ทางลัด shortcuts keys f5 end space alt ctrl") },
+        { MenuIcons::Download,  QString::fromUtf8("ไดรฟ์พกพาและข้อมูล"),    6, QString::fromUtf8("ไดรฟ์พกพา แฟลชไดรฟ์ พกพา ข้อมูล portable flash usb data") }
+    };
+
+    for (const auto &item : navItems) {
+        QListWidgetItem *it = new QListWidgetItem(MenuIcons::make(item.icon), item.text, sidebarList);
+        it->setData(Qt::UserRole, item.tabIndex);
+        it->setData(Qt::UserRole + 1, item.keywords);
+    }
+
+    connect(sidebarList, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (row < 0 || row >= sidebarList->count())
+            return;
+        const int targetTab = sidebarList->item(row)->data(Qt::UserRole).toInt();
+        if (targetTab >= 0 && targetTab < ui->tabWidget->count())
+            ui->tabWidget->setCurrentIndex(targetTab);
+    });
+
+    connect(ui->tabWidget, &QTabWidget::currentChanged, this, [this](int tabIdx) {
+        for (int i = 0; i < sidebarList->count(); ++i) {
+            if (sidebarList->item(i)->data(Qt::UserRole).toInt() == tabIdx) {
+                QSignalBlocker b(sidebarList);
+                sidebarList->setCurrentRow(i);
+                break;
+            }
+        }
+    });
+
+    connect(sidebarSearch, &QLineEdit::textChanged, this, [this](const QString &q) {
+        const QString query = q.trimmed().toLower();
+        int firstMatchRow = -1;
+        for (int i = 0; i < sidebarList->count(); ++i) {
+            QListWidgetItem *it = sidebarList->item(i);
+            const QString text = it->text().toLower();
+            const QString keywords = it->data(Qt::UserRole + 1).toString().toLower();
+            const bool match = query.isEmpty() || text.contains(query) || keywords.contains(query);
+            it->setHidden(!match);
+            if (match && firstMatchRow == -1)
+                firstMatchRow = i;
+        }
+        if (!query.isEmpty() && firstMatchRow >= 0)
+            sidebarList->setCurrentRow(firstMatchRow);
+    });
+
+    // Clean footer button ("Esc  ปิด")
+    ui->btnClose->setText(QString::fromUtf8("Esc  ปิด"));
+    ui->btnClose->setShortcut(QKeySequence(Qt::Key_Escape));
+    ui->btnClose->setMinimumHeight(36);
+    if (ui->horizontalLayout_20) {
+        QLabel *hint = new QLabel(QString::fromUtf8("เคล็ดลับ: กด Ctrl + K ที่หน้าจอหลักเพื่อเปิดหน้าต่าง \"คำสั่งทั้งหมด\""), this);
+        hint->setStyleSheet(QStringLiteral("color: #64748b; font-size: 9.5pt;"));
+        ui->horizontalLayout_20->insertWidget(0, hint);
+    }
+
+    // Horizontal split layout: Sidebar | Content
+    QHBoxLayout *bodyLay = new QHBoxLayout();
+    bodyLay->setContentsMargins(0, 0, 0, 0);
+    bodyLay->setSpacing(10);
+
+    ui->verticalLayout_15->removeWidget(ui->tabWidget);
+    bodyLay->addWidget(sidebarWidget, 0);
+    bodyLay->addWidget(ui->tabWidget, 1);
+
+    ui->verticalLayout_15->setContentsMargins(14, 12, 14, 12);
+    ui->verticalLayout_15->setSpacing(10);
+    ui->verticalLayout_15->insertLayout(0, bodyLay);
+
+    sidebarList->setCurrentRow(0);
+    updateSidebarBadge();
 }

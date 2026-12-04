@@ -1,6 +1,7 @@
 // MainWindow: Right-click menu, config file save/load, settings & effect dialogs, language
 #include "MainWindow_p.h"
 #include "Widgets/EdgeQuickPanel.h"
+#include "Dialogs/CommandPaletteDialog.h"
 #include <QTabWidget>
 
 void MainWindow::showContextMenu(const QPoint &pos)
@@ -459,7 +460,17 @@ void MainWindow::showContextMenuAt(const QPoint &globalPos)
     actionRecord.setText(OutputRecorder::instance().isRecording() ? tr("หยุดบันทึกเสียงร้อง\tF12")
                                                                   : tr("บันทึกเสียงร้อง\tF12"));
 
-    // Always at the very top of the menu: Event sounds / Sound effects (1 click to open, or quick-play submenu)
+    // Very top: Command Palette ("คำสั่งทั้งหมด" - searchable quick menu for every function)
+    {
+        QAction *cmdAct = menu.addAction(MenuIcons::make(MenuIcons::AiSparkle),
+            tr("คำสั่งทั้งหมด (ค้นหาทุกเมนูและปุ่มลัด)...\tCtrl+K"));
+        connect(cmdAct, &QAction::triggered, this, [this]() {
+            QTimer::singleShot(0, this, [this]() { showCommandPalette(); });
+        });
+        menu.addSeparator();
+    }
+
+    // Event sounds / Sound effects (1 click to open, or quick-play submenu)
     {
         QAction *evTop = menu.addAction(MenuIcons::make(MenuIcons::Drum),
             tr("เสียงพิธีการ / เอฟเฟกต์ (เชิญประธาน เพลงชาติ ปรบมือ โห่ แคน พิณ ...)..."));
@@ -788,7 +799,7 @@ void MainWindow::showContextMenuAt(const QPoint &globalPos)
             });
         }
         m->addAction(MenuIcons::make(MenuIcons::Video), tr("พื้นหลัง (สี / รูปภาพ / สไลด์ภาพ / วิดีโอ)..."), this,
-                     [this]() { QTimer::singleShot(0, this, [this]() { showSettingsDialog(); }); });
+                     [this]() { QTimer::singleShot(0, this, [this]() { settingsStartTab = 7; showSettingsDialog(); }); });
         {   // scrolling text: the shop's messages and the next songs (top edge of both screens)
             QAction *tk = m->addAction(tr("แสดงข้อความวิ่ง"));
             tk->setCheckable(true);
@@ -993,6 +1004,155 @@ void MainWindow::showSettingsDialog()
         settingsStartTab = -1;
     }
     d.exec();
+}
+
+void MainWindow::showCommandPalette()
+{
+    std::vector<PaletteCommand> cmds;
+    const QString catSong   = QString::fromUtf8("เพลงและคิว");
+    const QString catSound  = QString::fromUtf8("เสียงและมิกเซอร์");
+    const QString catScreen = QString::fromUtf8("หน้าจอและเนื้อร้อง");
+    const QString catLib    = QString::fromUtf8("คลังเพลง");
+    const QString catShop   = QString::fromUtf8("ร้านและมือถือ");
+    const QString catSys    = QString::fromUtf8("ตั้งค่า");
+
+    // Helper for synthetic key press
+    auto sendKey = [this](int key, Qt::KeyboardModifiers mod = Qt::NoModifier) {
+        QKeyEvent ev(QEvent::KeyPress, key, mod);
+        keyPressEvent(&ev);
+    };
+
+    // ---- เพลงและคิว
+    cmds.push_back({ QString::fromUtf8("ค้นหาเพลงในคลัง"), catSong, QString(), QString::fromUtf8("search find เพลง"), MenuIcons::Search, QColor(),
+        [this]() { openSearchBox(); } });
+    cmds.push_back({ QString::fromUtf8("ค้นหาเพลง YouTube"), catSong, QStringLiteral("F10"), QString::fromUtf8("youtube yt ยูทูป ออนไลน์"), MenuIcons::YouTube, QColor(),
+        [this]() { showYouTubeSearch(); } });
+    cmds.push_back({ QString::fromUtf8("เพลงโปรด / เล่นล่าสุด / เพลงฮิต"), catSong, QStringLiteral("F3"), QString::fromUtf8("favorite recent top hit ประวัติ"), MenuIcons::Star, QColor(),
+        [sendKey]() { sendKey(Qt::Key_F3); } });
+    cmds.push_back({ QString::fromUtf8("เล่น / พักเพลง"), catSong, QStringLiteral("F5"), QString::fromUtf8("play pause เล่น พัก"), MenuIcons::Transition, QColor(),
+        [sendKey]() { sendKey(Qt::Key_F5); } });
+    cmds.push_back({ QString::fromUtf8("จบเพลง (ค่อย ๆ เบาแล้วไปเพลงถัดไป)"), catSong, QStringLiteral("End"), QString::fromUtf8("end fade จบเพลง"), MenuIcons::Transition, QColor(),
+        [sendKey]() { sendKey(Qt::Key_End); } });
+    cmds.push_back({ QString::fromUtf8("ค้างจังหวะกลอง (Drum Hold)"), catSong, QStringLiteral("Ctrl+D"), QString::fromUtf8("drum hold ค้างกลอง"), MenuIcons::Drum, QColor(),
+        [this]() { toggleDrumHold(); } });
+    cmds.push_back({ QString::fromUtf8("เปิด / ปิด โหมดเมดเลย์"), catSong, QStringLiteral("F4"), QString::fromUtf8("medley เมดเลย์ ต่อเพลง"), MenuIcons::Transition, QColor(),
+        [sendKey]() { sendKey(Qt::Key_F4); } });
+    cmds.push_back({ QString::fromUtf8("ตั้งค่าเมดเลย์ / การต่อเพลง"), catSong, QStringLiteral("F11"), QString::fromUtf8("medley transition ต่อเพลง เฟด"), MenuIcons::Transition, QColor(),
+        [this]() { showTransitionDialog(); } });
+    cmds.push_back({ QString::fromUtf8("จัดการชุดเมดเลย์ / บันทึกคิวเป็นชุด"), catSong, QString(), QString::fromUtf8("medley set ชุดเมดเลย์"), MenuIcons::Book, QColor(),
+        [this]() { manageMedleySets(); } });
+    cmds.push_back({ QString::fromUtf8("บันทึกรายการคิวเพลง"), catSong, QStringLiteral("Ctrl+S"), QString::fromUtf8("save playlist คิว"), MenuIcons::Save, QColor(),
+        [this]() { savePlaylist(); } });
+    cmds.push_back({ QString::fromUtf8("เปิดรายการคิวเพลง"), catSong, QStringLiteral("Ctrl+O"), QString::fromUtf8("load open playlist คิว"), MenuIcons::Open, QColor(),
+        [this]() { loadPlaylist(); } });
+    cmds.push_back({ QString::fromUtf8(OutputRecorder::instance().isRecording() ? "หยุดบันทึกเสียงร้อง (WAV)" : "บันทึกเสียงร้อง (ดนตรี + ไมค์ เป็น WAV)"),
+        catSong, QStringLiteral("F12"), QString::fromUtf8("record wav mic อัดเสียง"), MenuIcons::MicRecord, QColor(),
+        [this]() { toggleRecording(); } });
+
+    // ---- เสียงและมิกเซอร์
+    cmds.push_back({ QString::fromUtf8("เสียงพิธีการ / เอฟเฟกต์ (เชิญประธาน เพลงชาติ ปรบมือ โห่...)"), catSound, QString(), QString::fromUtf8("event sound fx เสียงเชียร์ พิธีการ"), MenuIcons::Drum, QColor(),
+        [this]() { openEventSounds(); } });
+    cmds.push_back({ QString::fromUtf8("แสดง / ซ่อน แถบปุ่มแป้นเสียงเชียร์บนจอ"), catSound, QStringLiteral("Alt+1..9"), QString::fromUtf8("sound pads แป้นเสียง"), MenuIcons::Drum, QColor(),
+        [this]() { showSoundPadsPanel(!(padsPanel && padsPanel->isVisible())); } });
+    cmds.push_back({ QString::fromUtf8("ตั้งค่าแป้นเสียงเชียร์ / เพิ่มไฟล์เสียงของร้าน"), catSound, QString(), QString::fromUtf8("sound pads settings bank"), MenuIcons::Settings, QColor(),
+        [this]() { openSoundPadsSettings(); } });
+    cmds.push_back({ QString::fromUtf8("เปิดมิกเซอร์เสียง (Mixer)"), catSound, QString(), QString::fromUtf8("mixer มิกเซอร์ เฟดเดอร์"), MenuIcons::Eq, QColor(),
+        [this]() { synthMix->show(); synthMix->raise(); synthMix->activateWindow(); } });
+    cmds.push_back({ QString::fromUtf8("ตัด / คืนเสียงร้องนำ (Vocal Cut / AI)"), catSound, QStringLiteral("*"), QString::fromUtf8("vocal cut ai ตัดเสียงร้อง"), MenuIcons::AiSparkle, QColor(),
+        [this]() { if (btnMuteVocal) btnMuteVocal->click(); } });
+    cmds.push_back({ QString::fromUtf8("ตั้งค่าตัดเสียงร้อง YouTube (AI / ระดับเสียง)"), catSound, QString(), QString::fromUtf8("youtube ai vocal cut"), MenuIcons::AiSparkle, QColor(),
+        [this]() { showYtVocalDialog(); } });
+    cmds.push_back({ QString::fromUtf8("อีควอไลเซอร์ 31 ช่วง (EQ 31-Band)"), catSound, QString(), QString::fromUtf8("eq equalizer อีคิว"), MenuIcons::Eq, QColor(),
+        [this]() { showEqDialog(); } });
+    cmds.push_back({ QString::fromUtf8("เอฟเฟกต์เสียงประสาน (Chorus)"), catSound, QString(), QString::fromUtf8("chorus ประสาน"), MenuIcons::Chorus, QColor(),
+        [this]() { showChorusDialog(); } });
+    cmds.push_back({ QString::fromUtf8("เอฟเฟกต์เสียงก้อง (Reverb)"), catSound, QString(), QString::fromUtf8("reverb ก้อง"), MenuIcons::Reverb, QColor(),
+        [this]() { showReverbDialog(); } });
+    cmds.push_back({ QString::fromUtf8("มาสเตอริ่งเสียง (Mastering Suite)"), catSound, QString(), QString::fromUtf8("mastering limiter compressor"), MenuIcons::AiSparkle, QColor(),
+        [this]() { MasteringDialog dlg(dialogParent(), player->midiSynthesizer()); dlg.exec(); } });
+    cmds.push_back({ QString::fromUtf8("ตั้งค่าซาวด์ฟอนต์ (SoundFont)"), catSound, QString(), QString::fromUtf8("soundfont sf2 sf3"), MenuIcons::Soundfont, QColor(),
+        [this]() { settingsStartTab = 4; showSettingsDialog(); } });
+    cmds.push_back({ QString::fromUtf8("มัลติซาวด์ฟอนต์ (เลือกเสียงรายเครื่องดนตรี)"), catSound, QString(), QString::fromUtf8("multi soundfont instrument"), MenuIcons::Soundfont, QColor(),
+        [this]() { showMapSFDialog(); } });
+    cmds.push_back({ QString::fromUtf8("แยกเสียงมิดี้ (MIDI Mapper / loopMIDI)"), catSound, QString(), QString::fromUtf8("midi mapper loopmidi channel"), MenuIcons::Channel, QColor(),
+        [this]() { showMapMidiChannelDialog(); } });
+    cmds.push_back({ QString::fromUtf8("เลือกลำโพง / อุปกรณ์เสียง / ASIO"), catSound, QString(), QString::fromUtf8("asio audio output speaker"), MenuIcons::Speaker, QColor(),
+        [this]() { settingsStartTab = 3; showSettingsDialog(); } });
+    cmds.push_back({ QString::fromUtf8("บัสกรุ๊ป (Bus Group) & แยกลำโพง"), catSound, QString(), QString::fromUtf8("bus group speaker"), MenuIcons::Bus, QColor(),
+        [this]() { showBusGroupDialog(); } });
+#ifndef __linux__
+    cmds.push_back({ QString::fromUtf8("จัดการปลั๊กอิน VST & VSTi"), catSound, QString(), QString::fromUtf8("vst vst3 plugin"), MenuIcons::Vst, QColor(),
+        [this]() { showVSTDirDialog(); } });
+#endif
+
+    // ---- หน้าจอและเนื้อร้อง
+    cmds.push_back({ QString::fromUtf8("เปิด / ปิด จอที่สอง (สำหรับทีวี / โปรเจกเตอร์)"), catScreen, QString(), QString::fromUtf8("second screen tv projector จอ 2"), MenuIcons::Screen, QColor(),
+        [this]() { showSecondMonitor(); } });
+    cmds.push_back({ QString::fromUtf8("สลับเต็มจอ / หน้าต่างปกติ"), catScreen, QString(), QString::fromUtf8("fullscreen เต็มจอ"), MenuIcons::Fullscreen, QColor(),
+        [this]() { showFullScreenOrNormal(); } });
+    cmds.push_back({ QString::fromUtf8("ปรับฟอนต์ สี และรูปแบบเนื้อร้อง"), catScreen, QString(), QString::fromUtf8("lyrics font color เนื้อร้อง ตัวอักษร"), MenuIcons::Book, QColor(),
+        [this]() { settingsStartTab = 1; showSettingsDialog(); } });
+    cmds.push_back({ QString::fromUtf8("ตั้งค่าพื้นหลัง (สี / รูปภาพ / สไลด์ / วิดีโอ)"), catScreen, QString(), QString::fromUtf8("background image video พื้นหลัง"), MenuIcons::Video, QColor(),
+        [this]() { settingsStartTab = 7; showSettingsDialog(); } });
+    cmds.push_back({ QString::fromUtf8("ตั้งค่าข้อความวิ่ง (Ticker / ประชาสัมพันธ์)"), catScreen, QString(), QString::fromUtf8("ticker marquee ข้อความวิ่ง"), MenuIcons::Screen, QColor(),
+        [this]() { openTickerSettings(); } });
+    cmds.push_back({ QString::fromUtf8("ย่อหน้าต่างลงแถบงาน"), catScreen, QString(), QString::fromUtf8("minimize ย่อ"), MenuIcons::Screen, QColor(),
+        [this]() { minimizeWindow(); } });
+
+    // ---- คลังเพลง
+    cmds.push_back({ QString::fromUtf8("นำเพลงเข้าคลัง (ไฟล์ / โฟลเดอร์ / zip)"), catLib, QString(), QString::fromUtf8("import add song เพิ่มเพลง"), MenuIcons::AddSong, QColor(),
+        [this]() { showImportDialog(); } });
+    cmds.push_back({ QString::fromUtf8("เลือกโฟลเดอร์คลังเพลงและสแกนใหม่"), catLib, QString(), QString::fromUtf8("database folder scan ncn emk sib คลังเพลง"), MenuIcons::Open, QColor(),
+        [this]() { settingsStartTab = 2; showSettingsDialog(); } });
+    cmds.push_back({ QString::fromUtf8("สแกนหาเพลง NCN ที่เพิ่มใหม่"), catLib, QString(), QString::fromUtf8("scan new ncn สแกน"), MenuIcons::Search, QColor(),
+        [this]() { updateNewSongs(); } });
+    cmds.push_back({ QString::fromUtf8("สแกนเพลงวิดีโอ / เพลงเสียง / KAR"), catLib, QString(), QString::fromUtf8("scan video mp3 kar"), MenuIcons::Reset, QColor(),
+        [this]() { if (!db->isRunning()) { db->setUpdateType(UpdateType::UpdateMedia); db->start(); } } });
+    cmds.push_back({ QString::fromUtf8("ค้นหาเพลงซ้ำในคลัง"), catLib, QString(), QString::fromUtf8("duplicate songs เพลงซ้ำ"), MenuIcons::Search, QColor(),
+        [this]() { DuplicateSongsDialog dlg(db, dialogParent()); dlg.exec(); } });
+    cmds.push_back({ QString::fromUtf8("จัดรหัสเพลงตามศิลปิน / สมุดเพลง"), catLib, QString(), QString::fromUtf8("artist code songbook สมุดเพลง"), MenuIcons::Book, QColor(),
+        [this]() { showArtistCodeDialog(); } });
+    cmds.push_back({ QString::fromUtf8("ดาวน์โหลดเพลงจากลิงก์ YouTube"), catLib, QString(), QString::fromUtf8("download youtube โหลด"), MenuIcons::Download, QColor(),
+        [this]() { showYouTubeDownload(); } });
+    cmds.push_back({ QString::fromUtf8("ลบเพลงที่กำลังเล่นออกจากคลัง"), catLib, QStringLiteral("Ctrl+Del"), QString::fromUtf8("delete remove song ลบเพลง"), MenuIcons::Trash, QColor(),
+        [this]() { if (songLoaded()) deletePlayingSong(); } });
+
+    // ---- ร้านและมือถือ
+    cmds.push_back({ QString::fromUtf8(isShopLocked() ? "ปลดล็อกหน้าจอสำหรับร้าน" : "ล็อกหน้าจอสำหรับร้าน (Shop Lock)"), catShop, QStringLiteral("Ctrl+L"), QString::fromUtf8("shop lock ล็อกร้าน"), MenuIcons::Lock, QColor(),
+        [this]() { toggleShopLock(); } });
+    cmds.push_back({ QString::fromUtf8("ตั้งค่าล็อกหน้าจอ / เพลงคลอเมื่อคิวว่าง"), catShop, QString(), QString::fromUtf8("idle music shop settings เพลงคลอ"), MenuIcons::Lock, QColor(),
+        [this]() { openShopModeSettings(); } });
+    cmds.push_back({ QString::fromUtf8("ขอเพลงจากมือถือ (QR Code ลูกค้า)"), catShop, QString(), QString::fromUtf8("qr mobile song request มือถือ ขอเพลง"), MenuIcons::QrCode, QColor(),
+        [this]() { showSongRequestDialog(); } });
+    cmds.push_back({ QString::fromUtf8("ควบคุมโปรแกรมผ่านมือถือ (Remote QR)"), catShop, QString(), QString::fromUtf8("remote mobile qr รีโมท"), MenuIcons::Phone, QColor(),
+        [this]() { showRemoteDialog(); } });
+    cmds.push_back({ QString::fromUtf8("ควบคุมไฟเวที DMX512"), catShop, QString(), QString::fromUtf8("dmx light ไฟเวที"), MenuIcons::DmxLight, QColor(),
+        [this]() { showDmxDialog(); } });
+
+    // ---- ตั้งค่าและช่วยเหลือ
+    cmds.push_back({ QString::fromUtf8("ตั้งค่าระบบทั้งหมด"), catSys, QString(), QString::fromUtf8("settings preferences ตั้งค่า"), MenuIcons::Settings, QColor(),
+        [this]() { showSettingsDialog(); } });
+    cmds.push_back({ QString::fromUtf8("ดูตารางปุ่มลัดทั้งหมด (Shortcuts)"), catSys, QString(), QString::fromUtf8("shortcuts keys ปุ่มลัด คีย์ลัด"), MenuIcons::Help, QColor(),
+        [this]() { settingsStartTab = 5; showSettingsDialog(); } });
+    cmds.push_back({ QString::fromUtf8("สร้างไดรฟ์พกพา (Flash Drive / External HD)"), catSys, QString(), QString::fromUtf8("portable flash usb พกพา"), MenuIcons::Download, QColor(),
+        [this]() { openPortableDrive(); } });
+    cmds.push_back({ QString::fromUtf8("บันทึก / เปิดไฟล์คอนฟิก (.kmcfg)"), catSys, QString(), QString::fromUtf8("save config บันทึก"), MenuIcons::Save, QColor(),
+        [this]() { saveConfigFile(); } });
+    cmds.push_back({ QString::fromUtf8("คู่มือการใช้งานโปรแกรม"), catSys, QStringLiteral("F1"), QString::fromUtf8("help manual คู่มือ"), MenuIcons::Help, QColor(),
+        [this]() { showHelpDialog(); } });
+    cmds.push_back({ QString::fromUtf8("ตรวจหาอัปเดตโปรแกรม"), catSys, QString(), QString::fromUtf8("update อัปเดต"), MenuIcons::Download, QColor(),
+        [this]() { showCheckUpdateDialog(); } });
+    cmds.push_back({ QString::fromUtf8("เกี่ยวกับ PTHK Karaoke"), catSys, QString(), QString::fromUtf8("about เกี่ยวกับ"), MenuIcons::About, QColor(),
+        [this]() { showAboutDialog(); } });
+    cmds.push_back({ QString::fromUtf8("ออกจากโปรแกรม"), catSys, QString(), QString::fromUtf8("exit quit ปิดโปรแกรม"), MenuIcons::Exit, QColor(),
+        [this]() { close(); } });
+
+    CommandPaletteDialog dlg(dialogParent(), std::move(cmds));
+    if (dlg.exec() == QDialog::Accepted && dlg.chosenAction()) {
+        auto act = dlg.chosenAction();
+        QTimer::singleShot(0, this, [act]() { act(); });
+    }
+    setFocus();
 }
 
 // A new install with no songs in the library: what to do first, in three buttons

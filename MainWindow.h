@@ -60,6 +60,7 @@ class MainWindow;
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
+    friend class SettingsDialog;
 
 public:
     explicit MainWindow(QWidget *parent = 0);
@@ -331,6 +332,7 @@ private slots:
 
     void showContextMenu(const QPoint &pos);
     void showSettingsDialog();
+    void showCommandPalette();
     void showRemoteDialog();
     void showEqDialog();
     void showChorusDialog();

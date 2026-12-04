@@ -121,6 +121,16 @@ private:
     void markMissingFolders();
     void showCountByType();
     void saveSongFolders();
+
+    void setupModernSidebar();
+    void createShortcutsTab();
+    void createPortableTab();
+    void createBackgroundTab();
+    void wrapTabScroll(QWidget *tabPage);
+    void updateSidebarBadge();
+
+    class QListWidget *sidebarList = nullptr;
+    class QLineEdit *sidebarSearch = nullptr;
 };
 
 #endif // SETTINGSDIALOG_H

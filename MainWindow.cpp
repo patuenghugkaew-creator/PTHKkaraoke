@@ -1116,9 +1116,14 @@ MainWindow::MainWindow(QWidget *parent) :
                 ui->detail->show();
                 detailTimer->start(3000);
             });
-            btnBarMore = mk(tr("เมนู"), "more", tr("เสียงพิธีการ คลังเพลง เสียง จอ โหมดร้าน เครื่องมือและช่วยเหลือ"));
+            btnBarMore = mk(tr("เมนู"), "more",
+                tr("เสียงพิธีการ คลังเพลง เสียง จอ โหมดร้าน ตั้งค่าและช่วยเหลือ\n"
+                   "คลิกขวา / ลูกศรขวา หรือ Ctrl+K = เปิดหน้าต่างคำสั่งทั้งหมด (ค้นหาทุกเมนู)"));
             connect(btnBarMore, &QAbstractButton::clicked, this, [this]() {
                 showContextMenuAt(btnBarMore->mapToGlobal(QPoint(0, 0)));
+            });
+            btnBarMore->setArrow([this]() {
+                QTimer::singleShot(0, this, [this]() { showCommandPalette(); });
             });
 
             // Order on the bar narrowing down: least-used buttons fold into the menu first when the window is narrow
@@ -1981,6 +1986,7 @@ void MainWindow::showHelpDialog()
         "แต่ละหมวดคือโฟลเดอร์ใน <i>.PTHKKaraoke\\เสียงพิธีการ</i> ใส่ไฟล์เสียงลงไปแล้วปุ่มจะขึ้นเอง</td></tr>"
         "<tr><td class=k>Ctrl + L</td><td>ล็อก / ปลดล็อกหน้าจอสำหรับร้าน (กั้นตั้งค่า มิกเซอร์ ลบเพลง ปิดโปรแกรม และเปิดเพลงคลอเมื่อคิวว่าง)</td></tr>"
         "<tr><td class=k>ดับเบิลคลิกบนจอ</td><td>เต็มจอ / หน้าต่างปกติ</td></tr>"
+        "<tr><td class=k>Ctrl + K</td><td>คำสั่งทั้งหมด (ค้นหาทุกเมนูและปุ่มลัดในหน้าต่างเดียว)</td></tr>"
         "<tr><td class=k>เมนู / คลิกขวา</td><td>เมนูทั้งหมด  เครื่องมือช่างเสียง (VST, บัส, LED, แยกเสียงมิดี้) อยู่ใน <i>เสียง › ตั้งค่าเสียงขั้นสูง</i> "
         "ตั้งค่ารายการเมนูเพิ่มเติมได้ที่ <i>เครื่องมือและช่วยเหลือ</i></td></tr>"
         "<tr><td class=k>F1</td><td>คู่มือนี้</td></tr>"
