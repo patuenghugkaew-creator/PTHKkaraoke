@@ -479,7 +479,7 @@ private:
 #endif
     // same loudness for every song (see startSongLevel)
     bool songLevelOn = true;                // settings "SongLevelOn"
-    double songLevelTarget = -16.0;         // LUFS, settings "SongLevelTarget"
+    double songLevelTarget = -10.0;         // LUFS at the output, settings "SongLevelOut"
     QTimer *songLevelTimer = nullptr;       // first play: sets the gain once ~10 s of music was heard
     QString levelType, levelPath;           // the song being measured
     bool levelKnown = false;                // its loudness came from the database / its file

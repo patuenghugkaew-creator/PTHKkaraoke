@@ -671,10 +671,10 @@ void MainWindow::showContextMenuAt(const QPoint &globalPos)
             lv->addSeparator();
             QActionGroup *grp = new QActionGroup(lv);
             const struct { double lufs; const char *name; } levels[] = {
-                { -20.0, QT_TR_NOOP("เบา (-20 LUFS)") },
-                { -18.0, QT_TR_NOOP("ค่อนข้างเบา (-18 LUFS)") },
-                { -16.0, QT_TR_NOOP("ปกติ (-16 LUFS)") },
-                { -14.0, QT_TR_NOOP("ดัง (-14 LUFS)") },
+                { -18.0, QT_TR_NOOP("เบา (-18 LUFS)") },
+                { -14.0, QT_TR_NOOP("ปกติ (-14 LUFS)") },
+                { -12.0, QT_TR_NOOP("ดัง (-12 LUFS)") },
+                { -10.0, QT_TR_NOOP("ดังเท่าเครื่องเล่นเพลงทั่วไป (-10 LUFS)") },
             };
             for (const auto &l : levels) {
                 QAction *a = lv->addAction(tr(l.name));

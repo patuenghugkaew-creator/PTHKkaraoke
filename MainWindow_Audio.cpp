@@ -1,5 +1,6 @@
 // MainWindow: Volume, YouTube audio / AI vocal cut, fades, song endings and transitions
 #include "MainWindow_p.h"
+#include "Midi/FaderTaper.h"
 #include "Widgets/EdgeQuickPanel.h"
 
 int MainWindow::effectiveVolume() const
@@ -354,7 +355,10 @@ void MainWindow::loadTransitionSettings()
     endAfterLyrics = settings->value("TransitionEndAfterLyrics", true).toBool();
     endAfterLyricsSec = settings->value("TransitionEndAfterLyricsSec", 2).toInt();
     songLevelOn = settings->value("SongLevelOn", true).toBool();
-    songLevelTarget = qBound(-30.0, settings->value("SongLevelTarget", -16.0).toDouble(), -8.0);
+    // "SongLevelOut": the loudness at the output (main volume at 0 dB). The old "SongLevelTarget" (-16)
+    // was taken before the console's -6 dB headroom, so songs came out near -22 LUFS: far quieter than a
+    // normal music player (Thai releases are about -8 to -10 LUFS). Owner 2026-12-05: "เสียงเบา".
+    songLevelTarget = qBound(-30.0, settings->value("SongLevelOut", -10.0).toDouble(), -8.0);
 }
 
 // ---- Same loudness for every song (see Midi/SongLevel.h) ----------------------------------------
@@ -367,7 +371,10 @@ double MainWindow::autoLevelDbFor(double lufs) const
 {
     // down to -24 dB: MIDI songs through several loud soundfonts measured up to +7 LUFS (23 dB over
     // the -16 target); -12 left them so hot that the output clipped
-    return qBound(-24.0, songLevelTarget - lufs, 6.0);
+    // + the -6 dB output headroom (FaderTaper::kOutputHeadroom) so the target is what comes out;
+    // up to +12 dB for quiet songs (the master limiter keeps the peaks under -1 dBFS)
+    const double headroomDb = -20.0 * std::log10(double(FaderTaper::kOutputHeadroom));
+    return qBound(-24.0, songLevelTarget + headroomDb - lufs, 12.0);
 }
 
 void MainWindow::applySongLevelGain(double glideMs)
@@ -891,7 +898,7 @@ void MainWindow::setSongLevelOn(bool on)
 void MainWindow::setSongLevelTarget(double lufs)
 {
     songLevelTarget = lufs;
-    settings->setValue("SongLevelTarget", lufs);
+    settings->setValue("SongLevelOut", lufs);
     if (levelKnown || levelAdjusted) {          // the playing song follows the new target
         double l = -100.0;
         if (levelKnown && db) {
