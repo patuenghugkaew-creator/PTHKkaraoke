@@ -9,6 +9,8 @@
 #include <QTimer>
 #include <QRecursiveMutex>
 #include <atomic>
+#include <future>
+#include <vector>
 
 #include <bass.h>
 #include <bassmidi.h>
@@ -388,6 +390,11 @@ private:
     void applyClearSound();
     static void CALLBACK songLevelCallback(HDSP handle, DWORD channel, void *buffer, DWORD length, void *user);
     bool sfLoadAll = false;
+    // "load all samples" runs on a worker, one file at a time: 1.6 GB of soundfonts from a
+    // slow disk took 52 s on the UI thread at start-up (2026-12-05)
+    std::vector<std::future<void>> sfPreloads;
+    void preloadFont(HSOUNDFONT sf);
+    void waitPreloads();
 
     DWORD RPNType = 0;
 

@@ -185,6 +185,7 @@ MidiSynthesizer::~MidiSynthesizer()
         close();
 
     // Free soundfont
+    waitPreloads();
     for (HSOUNDFONT f : synth_HSOUNDFONT) {
         BASS_MIDI_FontUnload(f, -1, -1);
         BASS_MIDI_FontFree(f);
@@ -769,8 +770,9 @@ bool MidiSynthesizer::addSoundfont(const QString &sfFile)
     this->sfFiles.append(sfFile);
 
     if (sfLoadAll)
-        BASS_MIDI_FontLoad(sf, -1, -1);
-    BASS_MIDI_FontCompact(sf);
+        preloadFont(sf);                // in the background; notes load what they need meanwhile
+    else
+        BASS_MIDI_FontCompact(sf);
 
     synth_HSOUNDFONT.push_back(sf);
 
@@ -788,6 +790,7 @@ void MidiSynthesizer::removeSoundfont(int sfIndex)
     if (sfIndex < 0 || sfIndex >= synth_HSOUNDFONT.count())
         return;
 
+    waitPreloads();
     HSOUNDFONT sf = synth_HSOUNDFONT.takeAt(sfIndex);
     BASS_MIDI_FontUnload(sf, -1, -1);
     BASS_MIDI_FontFree(sf);
@@ -951,9 +954,27 @@ void MidiSynthesizer::setLoadAllSoundfont(bool loadAll)
     for (HSOUNDFONT sf : synth_HSOUNDFONT)
     {
         if (sfLoadAll)
-            BASS_MIDI_FontLoad(sf, -1, -1);
-        BASS_MIDI_FontCompact(sf);
+            preloadFont(sf);
+        else
+            BASS_MIDI_FontCompact(sf);
     }
+}
+
+void MidiSynthesizer::preloadFont(HSOUNDFONT sf)
+{
+    static std::mutex oneAtATime;       // one file at a time reads a hard disk fastest
+    sfPreloads.push_back(std::async(std::launch::async, [sf]() {
+        std::lock_guard<std::mutex> lock(oneAtATime);
+        BASS_MIDI_FontLoad(sf, -1, -1);    // kept in memory ("load all"); no compact here, it would unload them again
+    }));
+}
+
+void MidiSynthesizer::waitPreloads()
+{
+    for (std::future<void> &f : sfPreloads)
+        if (f.valid())
+            f.wait();
+    sfPreloads.clear();
 }
 
 void MidiSynthesizer::setStripSoundfont(InstrumentType t, const QString &sfPath, bool apply)
