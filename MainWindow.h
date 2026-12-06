@@ -577,7 +577,12 @@ private:
     QFrame *reqToast = nullptr;         // the requests waiting for approval, top right on the PC
     void ensureRequestServer();
     void showSongRequestDialog();
+    void startOnlineRequests();        // song requests over the internet (public MQTT broker)
+    QString onlineRequestUrl(bool owner) const;
     void updateRequestToast();
+    // cheers from the phones (Widgets/CheerOverlay.h): emoji on both screens + PTHK's own sounds
+    QPointer<class CheerOverlay> cheerMain, cheerSecond;
+    void showCheer(int emoji, int sound, const QString &who);
     QPointer<QDialog> remoteDialog;
 
     Background *bgWidget = nullptr;

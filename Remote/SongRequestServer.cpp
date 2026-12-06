@@ -1,7 +1,11 @@
 #include "Remote/SongRequestServer.h"
 #include "Dialogs/YouTube.h"
 
+#include "Remote/RoomCrypto.h"
+
 #include <QDateTime>
+#include <QFile>
+#include <QRegularExpression>
 #include <QJsonDocument>
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -10,81 +14,7 @@
 
 static const int kMaxRequest = 16 * 1024;
 static const int kMaxPendingPerPhone = 3;
-
-// one page for customers and the owner (the owner also sees the requests to approve)
-static const char *kPage1 = R"HTML(<!doctype html>
-<html lang="th"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ขอเพลง - PTHK Karaoke</title>
-<style>
-:root{--bg:#14161c;--card:#1f232c;--line:#2e3442;--fg:#eef1f6;--mut:#9aa3b5;--acc:#3a7bd5;--ok:#2e9e5b;--no:#c94a4a}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px system-ui,"Leelawadee UI",Tahoma,sans-serif}
-header{padding:14px 16px;background:#0e1015;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center}
-header b{font-size:19px}header span{color:var(--mut);font-size:13px}
-main{padding:12px 16px 40px;max-width:640px;margin:auto}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:12px 0}
-h3{margin:0 0 8px;font-size:15px;color:var(--mut);font-weight:600}
-input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#11141a;color:var(--fg);font-size:16px}
-.row{display:flex;gap:8px;margin-top:8px}.row>*{flex:1}
-button{padding:10px 12px;border:0;border-radius:10px;background:var(--acc);color:#fff;font-size:15px;cursor:pointer}
-button.sec{background:#2b303b}button.ok{background:var(--ok)}button.no{background:var(--no)}
-button.on{outline:2px solid #fff}
-.item{display:flex;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}
-.item:first-child{border-top:0}.item .t{flex:1;min-width:0}
-.item .t div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.small{color:var(--mut);font-size:13px}.st{font-size:13px;padding:3px 8px;border-radius:8px;background:#2b303b}
-.st.approved{background:var(--ok)}.st.rejected{background:var(--no)}
-#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#000c;padding:10px 16px;border-radius:10px;display:none}
-.owner{display:none}body.isowner .owner{display:block}
-</style></head><body>
-<header><b>PTHK Karaoke</b><span id="role">ขอเพลง</span></header>
-<main>
-<div class="card owner"><h3>รออนุมัติ</h3><div id="pending" class="small">ยังไม่มีคำขอ</div>
-<div class="row"><button class="sec" id="auto" onclick="toggleAuto()">อนุมัติอัตโนมัติ: ปิด</button></div></div>
-<div class="card"><h3>ชื่อของคุณ / โต๊ะ</h3><input id="who" placeholder="เช่น โต๊ะ 5 หรือ ชื่อเล่น" maxlength="30"></div>
-<div class="card"><h3>ค้นหาเพลง</h3>
-<input id="q" placeholder="พิมพ์ชื่อเพลง ชื่อนักร้อง หรือรหัสเพลง" enterkeyhint="search">
-<div class="row"><button id="sLib" onclick="search('lib')">ค้นในเครื่อง</button><button id="sYt" class="sec" onclick="search('yt')">ค้นจาก YouTube</button></div>
-<div id="res" class="small" style="margin-top:8px"></div></div>
-<div class="card"><h3>คำขอของฉัน</h3><div id="mine" class="small">ยังไม่ได้ขอเพลง</div></div>
-<div class="card"><h3>กำลังเล่น / คิวถัดไป</h3><div id="queue" class="small">-</div></div>
-</main><div id="toast"></div>
-)HTML";
-
-static const char *kPage2 = R"HTML(<script>
-const K=new URLSearchParams(location.search).get('k');const OWNER=%OWNER%;
-if(OWNER){document.body.classList.add('isowner');document.getElementById('role').textContent='เจ้าของร้าน';}
-const $=id=>document.getElementById(id);
-$('who').value=localStorage.getItem('pthkWho')||'';$('who').oninput=()=>localStorage.setItem('pthkWho',$('who').value);
-$('q').onkeydown=e=>{if(e.key==='Enter')search(lastSrc)};
-let lastSrc='lib',results=[];
-function esc(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
-function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',2500)}
-function dur(s){return s>0?Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):''}
-async function api(path,body){const u='/api/'+path+'?k='+encodeURIComponent(K)+(body&&!body.post?'&'+new URLSearchParams(body):'');
- const r=await fetch(u,body&&body.post?{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body.post)}:{});return r.json()}
-async function search(src){lastSrc=src;$('sLib').className=src==='lib'?'':'sec';$('sYt').className=src==='yt'?'':'sec';
- const q=$('q').value.trim();if(!q)return;$('res').textContent=src==='yt'?'กำลังค้นจาก YouTube...':'กำลังค้นหา...';
- try{const d=await api('search',{q,src});results=d.items||[];
-  if(d.msg){$('res').textContent=d.msg;return}
-  if(!results.length){$('res').textContent='ไม่พบเพลง';return}
-  $('res').innerHTML=results.map((it,i)=>`<div class="item"><div class="t"><div>${esc(it.title)}</div><div class="small">${esc(it.artist)} ${dur(it.seconds)}</div></div><button onclick="ask(${i})">ขอเพลง</button></div>`).join('')
- }catch(e){$('res').textContent='เชื่อมต่อไม่ได้'}}
-async function ask(i){const it=results[i];
- const d=await api('request',{post:{key:it.key,title:it.title,artist:it.artist||'',seconds:it.seconds||0,who:$('who').value.trim()}});
- toast(d.msg||'ส่งคำขอแล้ว');refresh()}
-async function decide(id,ok){await api('decide',{post:{id,ok:ok?1:0}});refresh()}
-async function toggleAuto(){await api('auto',{post:{on:$('auto').dataset.on==='1'?0:1}});refresh()}
-const ST={pending:'รออนุมัติ',approved:'เข้าคิวแล้ว',rejected:'ไม่อนุมัติ'};
-async function refresh(){try{const d=await api('state');
- $('queue').innerHTML=(d.now?`<div class="item"><div class="t"><div>▶ ${esc(d.now.title)}</div><div class="small">${esc(d.now.artist)}</div></div></div>`:'')+
-  ((d.queue||[]).map((s,i)=>`<div class="item"><div class="t"><div>${i+1}. ${esc(s.title)}</div><div class="small">${esc(s.artist)}</div></div></div>`).join('')||(d.now?'':'ยังไม่มีเพลงในคิว'));
- $('mine').innerHTML=(d.mine||[]).map(r=>`<div class="item"><div class="t"><div>${esc(r.title)}</div></div><span class="st ${r.status}">${ST[r.status]}</span></div>`).join('')||'ยังไม่ได้ขอเพลง';
- if(OWNER){$('auto').dataset.on=d.auto?'1':'0';$('auto').textContent='อนุมัติอัตโนมัติ: '+(d.auto?'เปิด':'ปิด');$('auto').className=d.auto?'ok':'sec';
-  $('pending').innerHTML=(d.pending||[]).map(r=>`<div class="item"><div class="t"><div>${esc(r.title)}</div><div class="small">${esc(r.who||'ไม่ระบุชื่อ')} · ${esc(r.artist)}</div></div><button class="ok" onclick="decide(${r.id},1)">อนุมัติ</button><button class="no" onclick="decide(${r.id},0)">ไม่</button></div>`).join('')||'ยังไม่มีคำขอ'}
-}catch(e){}}
-refresh();setInterval(refresh,3000);
-</script></body></html>)HTML";
+static const int kCheerGapMs = 1200;           // one cheer per phone in this time
 
 static QString randomToken()
 {
@@ -225,13 +155,13 @@ void SongRequestServer::replyJson(QTcpSocket *s, const QJsonObject &o)
     reply(s, 200, "application/json; charset=utf-8", QJsonDocument(o).toJson(QJsonDocument::Compact));
 }
 
-QJsonObject SongRequestServer::stateFor(const QString &ip, bool owner) const
+QJsonObject SongRequestServer::stateFor(const QString &client, bool owner) const
 {
     QJsonObject st = queueState ? queueState() : QJsonObject();
     QJsonArray mine, pend;
     for (const Request &r : requests) {
         QJsonObject o{ { "id", r.id }, { "title", r.title }, { "artist", r.artist }, { "who", r.who }, { "status", r.status } };
-        if (r.ip == ip && clock.elapsed() - r.time < 3 * 3600 * 1000)
+        if (r.ip == client && clock.elapsed() - r.time < 3 * 3600 * 1000)
             mine.append(o);
         if (owner && r.status == "pending")
             pend.append(o);
@@ -240,6 +170,13 @@ QJsonObject SongRequestServer::stateFor(const QString &ip, bool owner) const
     for (int i = qMax(0, mine.size() - 8); i < mine.size(); i++)
         last.append(mine[i]);
     st["mine"] = last;
+    st["cheer"] = QJsonObject{ { "e", cheerEmojiOn }, { "s", cheerSoundOn } };
+    QJsonArray sounds;
+    for (const CheerSound &c : cheerSounds())
+        sounds.append(QJsonArray{ c.emoji, c.label });
+    st["ce"] = QJsonArray::fromStringList(cheerEmojis());
+    st["cs"] = sounds;
+    st["owner"] = owner;
     if (owner) {
         st["pending"] = pend;
         st["auto"] = autoOk;
@@ -250,9 +187,9 @@ QJsonObject SongRequestServer::stateFor(const QString &ip, bool owner) const
 void SongRequestServer::handle(QTcpSocket *s, const QByteArray &method, const QString &path,
                                const QByteArray &query, const QByteArray &body)
 {
+    Q_UNUSED(method);
     // form encoding writes spaces as '+'; QUrlQuery decodes %XX (UTF-8) itself
     const QUrlQuery uq{ QString::fromLatin1(QByteArray(query).replace('+', "%20")) };
-    const QUrlQuery bq{ QString::fromLatin1(QByteArray(body).replace('+', "%20")) };
     const QString k = uq.queryItemValue("k", QUrl::FullyDecoded);
     const bool owner = !ownerToken.isEmpty() && k == ownerToken;
     if (!owner && (custToken.isEmpty() || k != custToken)) {
@@ -264,44 +201,65 @@ void SongRequestServer::handle(QTcpSocket *s, const QByteArray &method, const QS
         ip = ip.mid(7);
 
     if (path == "/") {
-        QByteArray page = QByteArray(kPage1) + QByteArray(kPage2).replace("%OWNER%", owner ? "true" : "false");
-        reply(s, 200, "text/html; charset=utf-8", page);
+        QFile f(":/phone.html");
+        f.open(QIODevice::ReadOnly);
+        reply(s, 200, "text/html; charset=utf-8", f.readAll());
         return;
     }
+    if (!path.startsWith("/api/")) {
+        reply(s, 404, "text/plain", "Not found");
+        return;
+    }
+    // the arguments may come in the address or in the body (GET / POST)
+    const QUrlQuery args{ QString::fromLatin1(QByteArray(query + '&' + body).replace('+', "%20")) };
+    QPointer<QTcpSocket> sock(s);
+    api(path, args, ip, owner, [this, sock](const QJsonObject &o) {
+        if (sock)
+            replyJson(sock, o);
+    });
+}
+
+// One API for both ways in: the Wi-Fi page (HTTP, above) and the internet page (MQTT, below).
+// client = who asks (an IP, or "m:<phone id>"), owner = the owner's QR (token or signed message).
+void SongRequestServer::api(const QString &path, const QUrlQuery &args, const QString &client, bool owner, Done done)
+{
+    auto arg = [&args](const char *name) { return args.queryItemValue(QString::fromLatin1(name), QUrl::FullyDecoded); };
+    auto has = [&args](const char *name) { return args.hasQueryItem(QString::fromLatin1(name)); };
+
     if (path == "/api/state") {
-        replyJson(s, stateFor(ip, owner));
+        done(stateFor(client, owner));
         return;
     }
     if (path == "/api/search") {
-        const QString text = uq.queryItemValue("q", QUrl::FullyDecoded).trimmed().left(80);
-        if (uq.queryItemValue("src") == "yt") {
-            searchYouTube(s, text);
+        const QString text = arg("q").trimmed().left(80);
+        if (arg("src") == "yt") {
+            searchYouTube(text, done);
             return;
         }
-        replyJson(s, QJsonObject{ { "items", searchLibrary ? searchLibrary(text) : QJsonArray() } });
+        done(QJsonObject{ { "items", searchLibrary ? searchLibrary(text) : QJsonArray() } });
         return;
     }
-    if (path == "/api/request" && method == "POST") {
+    if (path == "/api/request") {
         Request r;
-        r.key = bq.queryItemValue("key", QUrl::FullyDecoded).left(400);
-        r.title = bq.queryItemValue("title", QUrl::FullyDecoded).left(200);
-        r.artist = bq.queryItemValue("artist", QUrl::FullyDecoded).left(120);
-        r.who = bq.queryItemValue("who", QUrl::FullyDecoded).left(30);
-        r.seconds = bq.queryItemValue("seconds").toInt();
+        r.key = arg("key").left(400);
+        r.title = arg("title").left(200);
+        r.artist = arg("artist").left(120);
+        r.who = arg("who").left(30);
+        r.seconds = arg("seconds").toInt();
         if (!(r.key.startsWith("L:") || r.key.startsWith("Y:")) || r.title.isEmpty()) {
-            replyJson(s, QJsonObject{ { "ok", false }, { "msg", QString::fromUtf8("ข้อมูลเพลงไม่ถูกต้อง") } });
+            done(QJsonObject{ { "ok", false }, { "msg", QString::fromUtf8("ข้อมูลเพลงไม่ถูกต้อง") } });
             return;
         }
         int waiting = 0;
         for (const Request &o : requests)
-            if (o.ip == ip && o.status == "pending")
+            if (o.ip == client && o.status == "pending")
                 waiting++;
         if (!owner && waiting >= kMaxPendingPerPhone) {
-            replyJson(s, QJsonObject{ { "ok", false }, { "msg", QString::fromUtf8("รอเจ้าของอนุมัติคำขอเดิมก่อนนะครับ") } });
+            done(QJsonObject{ { "ok", false }, { "msg", QString::fromUtf8("รอเจ้าของอนุมัติคำขอเดิมก่อนนะครับ") } });
             return;
         }
         r.id = nextId++;
-        r.ip = ip;
+        r.ip = client;
         r.time = clock.elapsed();
         r.status = "pending";
         requests << r;
@@ -311,30 +269,143 @@ void SongRequestServer::handle(QTcpSocket *s, const QByteArray &method, const QS
         if (owner || autoOk)
             decide(r.id, true);
         const QString st = requests.last().status;
-        replyJson(s, QJsonObject{ { "ok", true }, { "msg", st == "approved" ? QString::fromUtf8("เข้าคิวแล้ว")
-                                                           : st == "rejected" ? QString::fromUtf8("เพิ่มเพลงไม่สำเร็จ")
-                                                           : QString::fromUtf8("ส่งคำขอแล้ว รอเจ้าของอนุมัติ") } });
+        done(QJsonObject{ { "ok", true }, { "msg", st == "approved" ? QString::fromUtf8("เข้าคิวแล้ว")
+                                                : st == "rejected" ? QString::fromUtf8("เพิ่มเพลงไม่สำเร็จ")
+                                                : QString::fromUtf8("ส่งคำขอแล้ว รอเจ้าของอนุมัติ") } });
         return;
     }
-    if (owner && path == "/api/decide" && method == "POST") {
-        decide(bq.queryItemValue("id").toInt(), bq.queryItemValue("ok") == "1");
-        replyJson(s, QJsonObject{ { "ok", true } });
+    if (path == "/api/cheer") {
+        const int e = has("e") ? arg("e").toInt() : -1;
+        const int snd = has("s") ? arg("s").toInt() : -1;
+        const bool okE = cheerEmojiOn && e >= 0 && e < cheerEmojis().size();
+        const bool okS = cheerSoundOn && snd >= 0 && snd < cheerSounds().size();
+        if (!okE && !okS) {
+            done(QJsonObject{ { "ok", false }, { "msg", QString::fromUtf8("เจ้าของร้านปิดการเชียร์ไว้") } });
+            return;
+        }
+        const qint64 now = clock.elapsed();
+        if (!owner && lastCheer.contains(client) && now - lastCheer.value(client) < kCheerGapMs) {
+            done(QJsonObject{ { "ok", false } });        // too fast: dropped without a word
+            return;
+        }
+        if (lastCheer.size() > 500)
+            lastCheer.clear();
+        lastCheer[client] = now;
+        emit cheer(okE ? e : -1, okS ? snd : -1, arg("who").trimmed().left(24));
+        done(QJsonObject{ { "ok", true } });
         return;
     }
-    if (owner && path == "/api/auto" && method == "POST") {
-        setAutoApprove(bq.queryItemValue("on") == "1");
-        replyJson(s, QJsonObject{ { "ok", true } });
+    if (owner && path == "/api/cheercfg") {
+        if (has("e"))
+            cheerEmojiOn = arg("e") == "1";
+        if (has("s"))
+            cheerSoundOn = arg("s") == "1";
+        if (cheerSwitched)
+            cheerSwitched();
+        done(QJsonObject{ { "ok", true } });
         return;
     }
-    reply(s, 404, "text/plain", "Not found");
+    if (owner && path == "/api/decide") {
+        decide(arg("id").toInt(), arg("ok") == "1");
+        done(QJsonObject{ { "ok", true } });
+        return;
+    }
+    if (owner && path == "/api/auto") {
+        setAutoApprove(arg("on") == "1");
+        done(QJsonObject{ { "ok", true } });
+        return;
+    }
+    done(QJsonObject{ { "ok", false } });
+}
+
+// ---- over the internet ---------------------------------------------------------------------------
+// The player and the phones meet on a public MQTT broker. Phones publish to <topic>/u, the player
+// answers on <topic>/d/<phone id>. Every message is sealed with the room's AES key (RoomCrypto.h):
+//   up:   {c: phone id, n: number (grows), p: "/api/...", q: "a=1&b=2", s: owner signature or none}
+//   down: {n, r: the API reply}
+
+bool SongRequestServer::startOnline(const QString &roomKey, const QString &adminKey, const QString &broker)
+{
+    stopOnline();
+    if (roomKey.isEmpty())
+        return false;
+    room = roomKey;
+    admin = adminKey;
+    topic = RoomCrypto::topicFor(room);
+    aesKey = RoomCrypto::aesKeyFor(room);
+    const int colon = broker.lastIndexOf(':');
+    const QString host = colon > 0 ? broker.left(colon) : broker;
+    const quint16 port = colon > 0 ? quint16(broker.mid(colon + 1).toUInt()) : 1883;
+    mq = new MqttLink(this);
+    mq->onMessage = [this](const QString &t, const QByteArray &p) { onMqtt(t, p); };
+    mq->onStateChanged = [this]() { emit onlineChanged(); };
+    mq->start(host, port ? port : 1883, topic + "/u");
+    emit onlineChanged();
+    return true;
+}
+
+void SongRequestServer::stopOnline()
+{
+    if (mq) {
+        mq->stop();
+        mq->deleteLater();
+        mq = nullptr;
+        emit onlineChanged();
+    }
+}
+
+QString SongRequestServer::onlineUrl(const QString &page, const QString &wsBroker, bool owner) const
+{
+    if (room.isEmpty())
+        return QString();
+    QString u = page + "#r=" + room;
+    if (owner)
+        u += "&a=" + admin;
+    if (!wsBroker.isEmpty() && wsBroker != defaultWsBroker())
+        u += "&b=" + QString::fromLatin1(QUrl::toPercentEncoding(wsBroker));
+    return u;
+}
+
+void SongRequestServer::onMqtt(const QString &t, const QByteArray &payload)
+{
+    if (t != topic + "/u")
+        return;
+    const QByteArray plain = RoomCrypto::open(aesKey, payload);
+    if (plain.isEmpty())
+        return;
+    const QJsonObject m = QJsonDocument::fromJson(plain).object();
+    const QString c = m.value("c").toString();
+    static const QRegularExpression idRx("^[A-Za-z0-9]{6,40}$");
+    if (!idRx.match(c).hasMatch())
+        return;
+    const qint64 n = qint64(m.value("n").toDouble());
+    const QString p = m.value("p").toString().left(40);
+    const QString qs = m.value("q").toString().left(kMaxRequest);
+    const QString sig = m.value("s").toString();
+    bool owner = false;
+    if (!sig.isEmpty() && !admin.isEmpty() && n > lastSeq.value(c, 0)
+        && sig == RoomCrypto::signHex(admin, (c + '|' + QString::number(n) + '|' + p + '|' + qs).toUtf8())) {
+        owner = true;
+        lastSeq[c] = n;                 // a copied message cannot be played again
+    }
+    const QUrlQuery args{ QString(qs).replace('+', "%20") };
+    QPointer<MqttLink> link(mq);
+    const QString down = topic + "/d/" + c;
+    const QByteArray key = aesKey;
+    api(p, args, "m:" + c, owner, [link, down, key, n](const QJsonObject &o) {
+        if (!link)
+            return;
+        const QJsonObject r{ { "n", double(n) }, { "r", o } };
+        link->publish(down, RoomCrypto::seal(key, QJsonDocument(r).toJson(QJsonDocument::Compact)));
+    });
 }
 
 // YouTube search with yt-dlp (the same helper as the YouTube search of the player)
-void SongRequestServer::searchYouTube(QTcpSocket *s, const QString &text)
+void SongRequestServer::searchYouTube(const QString &text, Done done)
 {
     if (YtTools::ytdlpPath().isEmpty()) {
-        replyJson(s, QJsonObject{ { "items", QJsonArray() },
-                                  { "msg", QString::fromUtf8("ยังค้นจาก YouTube ไม่ได้ (เจ้าของต้องเปิดค้นหา YouTube ในโปรแกรมครั้งแรกก่อน)") } });
+        done(QJsonObject{ { "items", QJsonArray() },
+                          { "msg", QString::fromUtf8("ยังค้นจาก YouTube ไม่ได้ (เจ้าของต้องเปิดค้นหา YouTube ในโปรแกรมครั้งแรกก่อน)") } });
         return;
     }
     QString q = text;
@@ -345,12 +416,9 @@ void SongRequestServer::searchYouTube(QTcpSocket *s, const QString &text)
     env.insert("PYTHONIOENCODING", "utf-8");
     env.insert("PYTHONUTF8", "1");
     p->setProcessEnvironment(env);
-    QPointer<QTcpSocket> sock(s);
-    connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, p, sock](int, QProcess::ExitStatus) {
+    connect(p, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [p, done](int, QProcess::ExitStatus) {
         const QJsonArray entries = QJsonDocument::fromJson(p->readAllStandardOutput()).object().value("entries").toArray();
         p->deleteLater();
-        if (!sock)
-            return;
         QJsonArray items;
         for (const QJsonValue &v : entries) {
             const QJsonObject o = v.toObject();
@@ -363,7 +431,7 @@ void SongRequestServer::searchYouTube(QTcpSocket *s, const QString &text)
             items.append(QJsonObject{ { "key", "Y:" + id }, { "title", o.value("title").toString() },
                                       { "artist", ch }, { "seconds", int(o.value("duration").toDouble()) } });
         }
-        replyJson(sock, QJsonObject{ { "items", items } });
+        done(QJsonObject{ { "items", items } });
     });
     p->start(YtTools::ytdlpPath(), { "--flat-playlist", "-J", "--no-warnings", "ytsearch15:" + q });
 }

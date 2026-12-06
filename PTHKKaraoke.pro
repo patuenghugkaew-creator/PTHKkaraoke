@@ -144,6 +144,7 @@ HEADERS  += Widgets/PanKnob.h \
     SongFormats.h \
     IdleSmart.h \
     Widgets/TickerBar.h \
+    Widgets/CheerOverlay.h \
     Widgets/SearchPanel.h \
     Midi/VocalRemover.h \
     Widgets/BarButton.h \

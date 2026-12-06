@@ -54,6 +54,7 @@ public:
         for (DWORD &h : files)
             stopFile(h);
         stopFile(previewStream);
+        stopFile(cheerStream);
         if (midi)
             BASS_StreamFree(midi);
     }
@@ -142,6 +143,25 @@ public:
         return true;
     }
     void stopPreview() { fadeOut(previewStream); }
+
+    // a cheer sound from a customer's phone: one at a time, a new one while it plays is skipped
+    // (no wall of sound when a whole table presses at once)
+    bool playCheer(const QString &path)
+    {
+        if (path.isEmpty() || fileAlive(cheerStream) || !syn || !syn->isOpened() || !syn->mainMixerHandle())
+            return false;
+        const HSTREAM h = BASS_StreamCreateFile(FALSE, path.utf16(), 0, 0,
+                                                BASS_STREAM_DECODE | BASS_SAMPLE_FLOAT | BASS_UNICODE);
+        if (!h)
+            return false;
+        BASS_ChannelSetAttribute(h, BASS_ATTRIB_VOL, dbToVol(padsGain));
+        if (!BASS_Mixer_StreamAddChannel(syn->mainMixerHandle(), h, BASS_MIXER_CHAN_NORAMPIN | BASS_STREAM_AUTOFREE)) {
+            BASS_StreamFree(h);
+            return false;
+        }
+        cheerStream = h;
+        return true;
+    }
     // the file preview() is playing now ("" when nothing)
     QString previewPlaying() const { return fileAlive(previewStream) ? previewPath : QString(); }
     // how far the preview has played, 0..1 (-1 when nothing plays)
@@ -337,10 +357,11 @@ public:
         for (int i = 0; i < Count; ++i)
             if (isPlaying(i))
                 any = true;
-        if (fileAlive(previewStream))
+        if (fileAlive(previewStream) || fileAlive(cheerStream))
             any = true;
         for (DWORD &h : files)
             fadeOut(h);
+        fadeOut(cheerStream);
         fadeOut(previewStream);
         stopBuiltin();
         return any;
@@ -699,6 +720,7 @@ private:
     unsigned gen = 0;                   // bumped by a stop: notes still to come are dropped
     QElapsedTimer clock;
     DWORD previewStream = 0;
+    DWORD cheerStream = 0;      // playCheer()
     QString previewPath;
 };
 

@@ -576,6 +576,8 @@ void MainWindow::showSavedWindowState()
     if (settings->value("SoundPadsPanel", false).toBool())     // the sound pads panel, as last time
         QTimer::singleShot(800, this, [this]() { showSoundPadsPanel(true); });
     QTimer::singleShot(500, this, [this]() { updateTicker(); });
+    if (settings->value("Remote/OnlineOn", false).toBool())    // song requests over the internet, as last time
+        QTimer::singleShot(4000, this, [this]() { startOnlineRequests(); });
     updateShopLockUi();
     idleClock.start();
     if (!idleSmart) {

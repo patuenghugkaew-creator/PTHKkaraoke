@@ -52,6 +52,14 @@ void MainWindow::ensureRequestServer()
     };
     connect(reqServer, &SongRequestServer::requestsChanged, this, &MainWindow::updateRequestToast);
 
+    reqServer->cheerEmojiOn = settings->value("Cheer/Emoji", true).toBool();
+    reqServer->cheerSoundOn = settings->value("Cheer/Sound", true).toBool();
+    reqServer->cheerSwitched = [this]() {
+        settings->setValue("Cheer/Emoji", reqServer->cheerEmojiOn);
+        settings->setValue("Cheer/Sound", reqServer->cheerSoundOn);
+    };
+    connect(reqServer, &SongRequestServer::cheer, this, &MainWindow::showCheer);
+
     reqToast = new QFrame(this);
     reqToast->setStyleSheet("QFrame { background: rgba(20, 22, 28, 230); border: 1px solid #3a7bd5; border-radius: 10px; }"
                             "QLabel { color: white; background: transparent; border: none; }"
@@ -112,42 +120,160 @@ void MainWindow::updateRequestToast()
     reqToast->show();
 }
 
+// a cheer from a phone: the emoji floats up the player's screen and the 2nd screen; a cheer sound
+// plays one of PTHK's own sounds (one at a time) with its emoji
+void MainWindow::showCheer(int emoji, int sound, const QString &who)
+{
+    QString e = SongRequestServer::cheerEmojis().value(emoji);
+    if (sound >= 0 && sound < SongRequestServer::cheerSounds().size()) {
+        const SongRequestServer::CheerSound c = SongRequestServer::cheerSounds().at(sound);
+        e = c.emoji;
+        QString file;
+        for (const QString &f : SoundPads::soundFiles(SoundPads::builtinRoot() + QString::fromUtf8("/พื้นฐาน")))
+            if (SoundPads::fileLabel(f).contains(c.fileWords)) {
+                file = f;
+                break;
+            }
+        ensureSoundPads();
+        if (soundPads)
+            soundPads->playCheer(file);
+    }
+    if (e.isEmpty())
+        return;
+    auto show = [&](QPointer<CheerOverlay> &o, QWidget *host) {
+        if (!host)
+            return;
+        if (!o) {
+            o = new CheerOverlay(host);
+            if (host == ui->centralWidget)
+                o->reserveBottom = [this]() { return ui->frameControl->isVisible() ? ui->frameControl->height() : 0; };
+        }
+        o->add(e, who);
+    };
+    show(cheerMain, ui->centralWidget);
+    show(cheerSecond, secondMonitor && secondLyr ? static_cast<QWidget *>(secondMonitor) : nullptr);
+}
+
+// over the internet (Remote/MqttLink.h): the room and admin keys are made once and kept, so QR codes
+// printed for the tables keep working; "สร้างห้องใหม่" makes new ones
+void MainWindow::startOnlineRequests()
+{
+    ensureRequestServer();
+    if (settings->value("Remote/RoomKey").toString().isEmpty()) {
+        settings->setValue("Remote/RoomKey", RoomCrypto::newKey());
+        settings->setValue("Remote/AdminKey", RoomCrypto::newKey());
+    }
+    reqServer->startOnline(settings->value("Remote/RoomKey").toString(), settings->value("Remote/AdminKey").toString(),
+                           settings->value("Remote/Broker", SongRequestServer::defaultBroker()).toString());
+}
+
+QString MainWindow::onlineRequestUrl(bool owner) const
+{
+    return reqServer ? reqServer->onlineUrl(settings->value("Remote/PageUrl", SongRequestServer::defaultPage()).toString(),
+                                            settings->value("Remote/BrokerWs", SongRequestServer::defaultWsBroker()).toString(), owner)
+                     : QString();
+}
+
 void MainWindow::showSongRequestDialog()
 {
     ensureRequestServer();
     QDialog dlg(dialogParent());
     dlg.setWindowTitle(tr("ขอเพลงจากมือถือ"));
 
+    QComboBox *mode = new QComboBox(&dlg);
+    mode->addItem(tr("ผ่านอินเทอร์เน็ต: มือถือใช้เน็ตอะไรก็ได้ (4G/5G หรือ Wi-Fi ไหนก็ได้)"), "online");
+    mode->addItem(tr("Wi-Fi ในร้าน: มือถือต้องต่อ Wi-Fi วงเดียวกับคอมพิวเตอร์ (ใช้ได้แม้เน็ตร้านล่ม)"), "wifi");
+    mode->setCurrentIndex(settings->value("Remote/Mode", "online").toString() == "wifi" ? 1 : 0);
     QComboBox *ip = new QComboBox(&dlg);
     ip->addItems(RemoteServer::localAddresses());
+    QLabel *ipLabel = new QLabel(tr("เครือข่าย (IP):"), &dlg);
+    QLabel *status = new QLabel(&dlg);
     QPushButton *onOff = new QPushButton(&dlg);
+    QPushButton *newRoom = new QPushButton(tr("สร้างห้องใหม่"), &dlg);
+    newRoom->setToolTip(tr("สร้างรหัสห้องและรหัสเจ้าของใหม่ QR เดิม (รวมที่พิมพ์ติดโต๊ะไว้) จะใช้ไม่ได้อีก"));
     QrWidget *qrC = new QrWidget(&dlg), *qrO = new QrWidget(&dlg);
     QLabel *urlC = new QLabel(&dlg), *urlO = new QLabel(&dlg);
     for (QLabel *l : { urlC, urlO }) {
         l->setTextInteractionFlags(Qt::TextSelectableByMouse);
         l->setAlignment(Qt::AlignCenter);
         l->setWordWrap(true);
+        l->setMaximumWidth(300);
+        QFont f = l->font();
+        f.setPointSizeF(f.pointSizeF() * 0.85);
+        l->setFont(f);
     }
     QCheckBox *autoOk = new QCheckBox(tr("อนุมัติอัตโนมัติ (คำขอเข้าคิวทันที ไม่ต้องรอเจ้าของ)"), &dlg);
     autoOk->setChecked(reqServer->autoApprove());
-    QLabel *hint = new QLabel(tr("ลูกค้า: สแกน QR ซ้าย ค้นหาเพลงแล้วกด \"ขอเพลง\"  •  เจ้าของ: สแกน QR ขวา อนุมัติได้จากมือถือ\n"
-                                 "คำขอจะขึ้นมุมขวาบนของโปรแกรมด้วย  •  มือถือต้องใช้ Wi-Fi เดียวกับคอมพิวเตอร์"), &dlg);
+    QCheckBox *cheerE = new QCheckBox(tr("ให้ลูกค้ากดอิโมจิลอยขึ้นจอได้ (👏 ❤️ 🔥 😂 ...)"), &dlg);
+    QCheckBox *cheerS = new QCheckBox(tr("ให้ลูกค้ากดเสียงเชียร์ได้ (ปรบมือ กลองรัว แตรเชียร์ ตบมุก)"), &dlg);
+    cheerE->setChecked(reqServer->cheerEmojiOn);
+    cheerS->setChecked(reqServer->cheerSoundOn);
+    connect(cheerE, &QCheckBox::toggled, &dlg, [this](bool on) {
+        reqServer->cheerEmojiOn = on;
+        reqServer->cheerSwitched();
+    });
+    connect(cheerS, &QCheckBox::toggled, &dlg, [this](bool on) {
+        reqServer->cheerSoundOn = on;
+        reqServer->cheerSwitched();
+    });
+    QLabel *hint = new QLabel(&dlg);
     hint->setWordWrap(true);
     hint->setStyleSheet("color: gray;");
 
+    QDialog *pd = &dlg;
+    auto online = [mode]() { return mode->currentData().toString() == "online"; };
     auto refresh = [=]() {
-        const bool on = reqServer->isRunning();
-        qrC->setText(on ? reqServer->customerUrl() : QString());
-        qrO->setText(on ? reqServer->ownerUrl() : QString());
-        urlC->setText(on ? reqServer->customerUrl() : QString());
-        urlO->setText(on ? reqServer->ownerUrl() : QString());
+        const bool on = online() ? reqServer->isOnline() : reqServer->isRunning();
+        const QString c = !on ? QString() : online() ? onlineRequestUrl(false) : reqServer->customerUrl();
+        const QString o = !on ? QString() : online() ? onlineRequestUrl(true) : reqServer->ownerUrl();
+        qrC->setText(c);
+        qrO->setText(o);
+        urlC->setText(c);
+        urlO->setText(online() ? (o.isEmpty() ? QString() : tr("(ลิงก์เจ้าของมีรหัสลับ ห้ามแชร์)")) : o);
         onOff->setText(on ? tr("ปิดการขอเพลง") : tr("เปิดการขอเพลงจากมือถือ"));
+        ip->setVisible(!online());
+        ipLabel->setVisible(!online());
+        newRoom->setVisible(online());
+        status->setVisible(online() && on);
+        if (online() && on)
+            status->setText(reqServer->onlineUp() ? tr("<span style='color:#2e9e5b'>●</span> ต่อกับตัวกลางแล้ว มือถือขอเพลงได้")
+                                                  : tr("<span style='color:#d08a00'>●</span> กำลังต่อกับตัวกลาง... (ต้องมีอินเทอร์เน็ต)"));
+        hint->setText(online()
+            ? tr("ลูกค้า: สแกน QR ซ้าย  •  เจ้าของ: สแกน QR ขวา อนุมัติและตั้งค่าได้จากมือถือ (อย่าให้คนอื่นเห็น QR ขวา)\n"
+                 "QR เดิมใช้ได้ตลอด พิมพ์ติดโต๊ะได้ ข้อความทุกอย่างเข้ารหัสด้วยรหัสห้อง  •  เปิดไว้แล้วโปรแกรมจะเปิดให้เองทุกครั้งที่เริ่ม")
+            : tr("ลูกค้า: สแกน QR ซ้าย ค้นหาเพลงแล้วกด \"ขอเพลง\"  •  เจ้าของ: สแกน QR ขวา อนุมัติได้จากมือถือ\n"
+                 "คำขอจะขึ้นมุมขวาบนของโปรแกรมด้วย  •  มือถือต้องใช้ Wi-Fi เดียวกับคอมพิวเตอร์"));
+        pd->adjustSize();
     };
+    connect(reqServer, &SongRequestServer::onlineChanged, &dlg, refresh);
+    connect(mode, QOverload<int>::of(&QComboBox::activated), &dlg, [=](int) {
+        settings->setValue("Remote/Mode", mode->currentData().toString());
+        refresh();
+    });
     connect(onOff, &QPushButton::clicked, &dlg, [=]() {
-        if (reqServer->isRunning())
+        if (online()) {
+            if (reqServer->isOnline()) {
+                reqServer->stopOnline();
+                settings->setValue("Remote/OnlineOn", false);
+            } else {
+                startOnlineRequests();
+                settings->setValue("Remote/OnlineOn", true);
+            }
+        } else if (reqServer->isRunning())
             reqServer->stop();
         else if (ip->currentText().isEmpty() || !reqServer->start(ip->currentText()))
             QMessageBox::warning(dialogParent(), tr("ขอเพลงจากมือถือ"), tr("เปิดไม่สำเร็จ (ไม่พบเครือข่าย Wi-Fi/LAN หรือพอร์ตไม่ว่าง)"));
+        refresh();
+    });
+    connect(newRoom, &QPushButton::clicked, &dlg, [=]() {
+        if (QMessageBox::question(dialogParent(), tr("สร้างห้องใหม่"),
+                                  tr("QR ลูกค้าและ QR เจ้าของเดิมทั้งหมดจะใช้ไม่ได้อีก (รวมที่พิมพ์ติดโต๊ะไว้)\nต้องการสร้างห้องใหม่หรือไม่?"))
+            != QMessageBox::Yes)
+            return;
+        settings->setValue("Remote/RoomKey", RoomCrypto::newKey());
+        settings->setValue("Remote/AdminKey", RoomCrypto::newKey());
+        if (reqServer->isOnline())
+            startOnlineRequests();
         refresh();
     });
     connect(ip, QOverload<int>::of(&QComboBox::activated), &dlg, [=](int) {
@@ -177,15 +303,25 @@ void MainWindow::showSongRequestDialog()
     g->addWidget(urlO, 2, 1);
 
     QHBoxLayout *top = new QHBoxLayout();
-    top->addWidget(new QLabel(tr("เครือข่าย (IP):"), &dlg));
-    top->addWidget(ip, 1);
+    top->addWidget(new QLabel(tr("เชื่อมต่อแบบ:"), &dlg));
+    top->addWidget(mode, 1);
+    QHBoxLayout *net = new QHBoxLayout();
+    net->addWidget(ipLabel);
+    net->addWidget(ip, 1);
+    QHBoxLayout *btns = new QHBoxLayout();
+    btns->addWidget(onOff, 1);
+    btns->addWidget(newRoom);
     QDialogButtonBox *bb = new QDialogButtonBox(QDialogButtonBox::Close, &dlg);
     connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     QVBoxLayout *v = new QVBoxLayout(&dlg);
     v->addLayout(top);
-    v->addWidget(onOff);
+    v->addLayout(net);
+    v->addLayout(btns);
+    v->addWidget(status);
     v->addLayout(g);
     v->addWidget(autoOk);
+    v->addWidget(cheerE);
+    v->addWidget(cheerS);
     v->addWidget(hint);
     v->addWidget(bb);
     refresh();

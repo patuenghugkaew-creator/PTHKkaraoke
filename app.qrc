@@ -3,5 +3,6 @@
         <file>update-database.sql</file>
         <file>dsa_pub.pem</file>
         <file>Images/default-background.png</file>
+        <file alias="phone.html">docs/r/index.html</file>
     </qresource>
 </RCC>

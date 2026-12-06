@@ -138,6 +138,7 @@ inline void uiLog(const QString &line)
 #include "IdleSmart.h"
 #include "Dialogs/ShopModeDialog.h"     // (uses IdleSmart)
 #include "Widgets/TickerBar.h"
+#include "Widgets/CheerOverlay.h"
 #include "Widgets/SearchPanel.h"
 #include <QThreadPool>
 #include "Midi/OutputRecorder.h"
@@ -149,6 +150,7 @@ inline void uiLog(const QString &line)
 #include "Remote/RemoteServer.h"
 #include "Remote/RemoteDialog.h"
 #include "Remote/SongRequestServer.h"
+#include "Remote/RoomCrypto.h"
 
 #ifndef __linux__
 #include "Dialogs/VSTDirsDialog.h"
