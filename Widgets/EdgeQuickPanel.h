@@ -2,7 +2,8 @@
 #define EDGEQUICKPANEL_H
 
 // Quick buttons at the right edge of the main window, like a phone's edge panel.
-//   * a thin handle sits at the right edge (only while the program is the active window)
+//   * a tab with an arrow sits at the right edge, like a phone's edge handle (only while the program
+//     is the active window); it lights up under the mouse
 //   * mouse held at the right edge for a moment, or a click / tap on the handle -> a column of
 //     buttons slides out (applause, cheer, event sounds, key up / down, vocal, play / pause, next)
 //   * it closes when the mouse leaves it, or after a few seconds without use
@@ -184,9 +185,9 @@ protected:
         const QRectF bg = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
         p.setPen(QPen(QColor(255, 255, 255, 40), 1));
         p.setBrush(QColor(22, 24, 34, 236));
-        p.drawRoundedRect(bg, 16, 16);
+        p.drawRoundedRect(bg, 20, 20);
         QFont f = font();
-        f.setPixelSize(12);
+        f.setPixelSize(14);
         p.setFont(f);
         for (int i = 0; i < items.size(); ++i) {
             const Item &it = items.at(i);
@@ -198,12 +199,12 @@ protected:
                 p.setBrush(h);
                 p.drawRoundedRect(cell.adjusted(4, 2, -4, -2), 10, 10);
             }
-            const double s = 28;
-            const QRectF ic(cell.center().x() - s / 2, cell.top() + 7, s, s);
+            const double s = 34;
+            const QRectF ic(cell.center().x() - s / 2, cell.top() + 8, s, s);
             if (it.icon)
                 it.icon(p, ic, it.color);
             p.setPen(QColor(236, 238, 245));
-            p.drawText(QRectF(cell.left(), ic.bottom() + 2, cell.width(), 18), Qt::AlignHCenter | Qt::AlignTop, it.label);
+            p.drawText(QRectF(cell.left(), ic.bottom() + 3, cell.width(), 20), Qt::AlignHCenter | Qt::AlignTop, it.label);
         }
     }
     void mouseMoveEvent(QMouseEvent *e) override
@@ -261,18 +262,48 @@ private:
             setAttribute(Qt::WA_ShowWithoutActivating);
             setAttribute(Qt::WA_TranslucentBackground);
             setCursor(Qt::PointingHandCursor);
-            setToolTip(QString::fromUtf8("ปุ่มด่วน: เลื่อนเมาส์มาชิดขอบขวา หรือคลิกตรงนี้"));
-            resize(10, 72);
+            setToolTip(QString::fromUtf8("ปุ่มด่วน: คลิกที่นี่ หรือเลื่อนเมาส์มาชิดขอบขวา"));
+            resize(kW, kH);
         }
+        static constexpr int kW = 30, kH = 124;
     protected:
+        // A tab flush with the right edge, rounded on the left (owner 2026-12-06: the thin bar
+        // could not be seen; "ให้มีปุ่มแบบเหมือนมือถือ")
         void paintEvent(QPaintEvent *) override
         {
             QPainter p(this);
             p.setRenderHint(QPainter::Antialiasing);
+            const double w = width(), h = height(), r = 14.0;
+            QPainterPath tab;
+            tab.moveTo(w + 1, 0.5);
+            tab.lineTo(r + 0.5, 0.5);
+            tab.quadTo(0.5, 0.5, 0.5, r + 0.5);
+            tab.lineTo(0.5, h - r - 0.5);
+            tab.quadTo(0.5, h - 0.5, r + 0.5, h - 0.5);
+            tab.lineTo(w + 1, h - 0.5);
+            tab.closeSubpath();
+            QLinearGradient g(0, 0, 0, h);
+            g.setColorAt(0.0, hover ? QColor(150, 92, 255, 235) : QColor(110, 70, 210, 200));
+            g.setColorAt(1.0, hover ? QColor(255, 88, 160, 235) : QColor(200, 60, 140, 200));
+            p.setPen(QPen(QColor(255, 255, 255, hover ? 170 : 110), 1.2));
+            p.setBrush(g);
+            p.drawPath(tab);
+            // the arrow (opens to the left)
+            const double cx = w / 2.0 + 1.0, cy = h / 2.0;
+            QPen ar(QColor(255, 255, 255, 245), 3.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+            p.setPen(ar);
+            p.setBrush(Qt::NoBrush);
+            p.drawPolyline(QPolygonF({ QPointF(cx + 3.5, cy - 9), QPointF(cx - 4, cy), QPointF(cx + 3.5, cy + 9) }));
+            // grip dots above and below the arrow
             p.setPen(Qt::NoPen);
-            p.setBrush(QColor(200, 205, 220, 120));
-            p.drawRoundedRect(QRectF(3, 0, 5, height()), 2.5, 2.5);
+            p.setBrush(QColor(255, 255, 255, 150));
+            for (int i = 0; i < 3; ++i) {
+                p.drawEllipse(QPointF(cx, 18 + i * 8), 1.8, 1.8);
+                p.drawEllipse(QPointF(cx, h - 18 - i * 8), 1.8, 1.8);
+            }
         }
+        void enterEvent(QEvent *) override { hover = true; update(); }
+        void leaveEvent(QEvent *) override { hover = false; update(); }
         void mousePressEvent(QMouseEvent *e) override
         {
             if (e->button() == Qt::RightButton && onRight)
@@ -280,9 +311,10 @@ private:
             else if (e->button() == Qt::LeftButton && onClick)
                 onClick();
         }
+        bool hover = false;
     };
 
-    static constexpr int cellW = 76, cellH = 58, pad = 6;
+    static constexpr int cellW = 92, cellH = 70, pad = 8;
 
     QRectF cellRect(int i) const { return QRectF(pad, pad + i * cellH, cellW, cellH); }
     int indexAt(const QPoint &pt) const
@@ -370,9 +402,10 @@ private:
         } else if (!outside.isValid()) {
             outside.start();
         }
-        if ((!tapped && outside.isValid() && outside.elapsed() > 600)
-                || (tapped && outside.isValid() && outside.elapsed() > 1500)
-                || idle.elapsed() > 5000) {
+        // opened with a click: stays until the mouse has been away for a while or 12 s unused
+        if ((!tapped && outside.isValid() && outside.elapsed() > 1200)
+                || (tapped && outside.isValid() && outside.elapsed() > 4000)
+                || idle.elapsed() > (tapped ? 12000 : 6000)) {
             close();
             return;
         }

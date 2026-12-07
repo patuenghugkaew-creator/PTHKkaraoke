@@ -1067,6 +1067,12 @@ void Plugin::process(const float *in, float *out, int frames, int hostChans)
 void Plugin::noteOn(int ch, int note, int velocity)
 {
     if (velocity <= 0) { noteOff(ch, note, 0); return; }
+    // Most instrument plugins (drum samplers like SSD5, EZdrummer, Addictive Drums) listen on MIDI
+    // channel 1 (index 0) or on all channels: send every note once, on channel 1. It used to go out on
+    // its own channel AND on channel 1, so a plugin on all channels played each drum hit twice
+    // (+6 dB, two round-robin samples on top of each other: the MIDI drums crackled, 2026-12-06).
+    if (d->info.isInstrument)
+        ch = 0;
     Event e;
     std::memset(&e, 0, sizeof(e));
     e.busIndex = 0;
@@ -1083,20 +1089,12 @@ void Plugin::noteOn(int ch, int note, int velocity)
         std::lock_guard<std::mutex> g(d->lock);
         d->activeNotes.insert((ch << 8) | note);
     }
-    // Most instrument plugins (drum samplers like SSD5, EZdrummer, Addictive Drums)
-    // listen on MIDI Channel 1 (index 0). If the host sent on channel 9 (drums) or other,
-    // also dispatch to channel 0 so single-timbral instruments always trigger.
-    if (d->info.isInstrument && ch != 0) {
-        Event e0 = e;
-        e0.noteOn.channel = 0;
-        d->pushEvent(e0);
-        std::lock_guard<std::mutex> g(d->lock);
-        d->activeNotes.insert(note);
-    }
 }
 
 void Plugin::noteOff(int ch, int note, int velocity)
 {
+    if (d->info.isInstrument)
+        ch = 0;                         // as noteOn: instruments get everything on channel 1
     Event e;
     std::memset(&e, 0, sizeof(e));
     e.busIndex = 0;
@@ -1111,13 +1109,6 @@ void Plugin::noteOff(int ch, int note, int velocity)
     {
         std::lock_guard<std::mutex> g(d->lock);
         d->activeNotes.erase((ch << 8) | note);
-    }
-    if (d->info.isInstrument && ch != 0) {
-        Event e0 = e;
-        e0.noteOff.channel = 0;
-        d->pushEvent(e0);
-        std::lock_guard<std::mutex> g(d->lock);
-        d->activeNotes.erase(note);
     }
 }
 

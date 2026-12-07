@@ -443,8 +443,9 @@ void MidiSynthesizer::close()
         mixers[i] = mixer;
     }
 
-    // compact soundfont
-    BASS_MIDI_FontCompact(0);
+    // compact soundfont (not with "load all": they stay in memory)
+    if (!sfLoadAll)
+        BASS_MIDI_FontCompact(0);
 
     openned = false;
 }
@@ -950,6 +951,8 @@ void MidiSynthesizer::setLoadAllSoundfont(bool loadAll)
         return;
 
     sfLoadAll = loadAll;
+    // BASSMIDI's own compacting (unused samples dropped when a stream is freed) must be off too
+    BASS_SetConfig(BASS_CONFIG_MIDI_COMPACT, loadAll ? FALSE : TRUE);
 
     for (HSOUNDFONT sf : synth_HSOUNDFONT)
     {
@@ -2708,6 +2711,11 @@ void MidiSynthesizer::removeVSTiFile(int vstiIndex)
 
 void MidiSynthesizer::compactSoundfont()
 {
+    // "load all": the samples stay in memory. Compacting here (every song start, every 8 min) threw
+    // ~1.2 GB away, and each song then read its sounds back from the disk while playing (USB disk
+    // here): the MIDI songs crackled (2026-12-06).
+    if (sfLoadAll)
+        return;
     BASS_MIDI_FontCompact(0);
 }
 
@@ -3124,7 +3132,8 @@ void CALLBACK MidiSynthesizer::songLevelCallback(HDSP, DWORD, void *buffer, DWOR
     if (!s || !buffer || length == 0 || s->masterChannels <= 0)
         return;
     SongLevel::get().process(reinterpret_cast<float *>(buffer),
-                             size_t(length) / (size_t(s->masterChannels) * sizeof(float)));
+                             size_t(length) / (size_t(s->masterChannels) * sizeof(float)),
+                             s->synth_volume * FaderTaper::kOutputHeadroom);
 }
 
 void MidiSynthesizer::setMasterParams(const MasterDsp::Params &p)

@@ -149,11 +149,13 @@ public:
         cur = target.load();
     }
 
-    void process(float *s, size_t frames)
+    // outGain: the gain the mixer puts on after the DSPs (master volume x output headroom)
+    void process(float *s, size_t frames, float outGain = 1.0f)
     {
         if (resetAsked.exchange(false)) {
             std::lock_guard<std::mutex> lock(mx);
             meter.reset();
+            songPeak = 0.0f;
         }
         {
             // the reading on the GUI thread takes this lock only for a moment
@@ -161,14 +163,42 @@ public:
             if (lock.owns_lock())
                 meter.add(s, frames, chans, sourceGain.load());
         }
-        const float t = target.load();
+
+        // Peak guard. The gain comes from the loudness, but MIDI songs (sharp drum hits) have peaks far
+        // above it: a quiet song got +11 dB and the master limiter then pressed 10-15 dB off every hit,
+        // which crackled ("กรุก กราก", 2026-12-06). The gain may push the loudest peak heard in this song
+        // at most kIntoLimiterDb past the limiter's ceiling (-1 dBFS at the output); the cap only falls
+        // during a song (this block's peak counts before the gain is put on).
+        {
+            const size_t n = frames * size_t(chans);
+            float pk = 0.0f;
+            for (size_t i = 0; i < n; ++i) {
+                const float a = std::fabs(s[i]);
+                if (a > pk)
+                    pk = a;
+            }
+            if (pk > songPeak)
+                songPeak = pk;
+        }
+        const float og = outGain > 1e-4f ? outGain : 1e-4f;
+        const float allowed = float(MasterDsp::detail::dbToLin(-1.0 + kIntoLimiterDb)) / og;
+        const float capLin = songPeak > 1e-6f ? allowed / songPeak : 1e9f;
+        capDbNow.store(float(MasterDsp::detail::linToDb((std::min)(capLin, 1e3f))));
+        const float asked = target.load();
+        const float t = (std::min)(asked, capLin);
         const unsigned seq = targetSeq.load();
         if (seq != seenSeq) {           // a new gain: glide to it over the asked time
             seenSeq = seq;
             const double rampFrames = (std::max)(1.0, rampMs.load() * 0.001 * fs);
             step = float((t - cur) / rampFrames);
+        } else if (t < cur && (step >= 0.0f || cur + step * float(frames) > t)) {
+            // the cap fell under the gain: down within 5 ms
+            step = float((t - cur) / (std::max)(1.0, 0.005 * fs));
+        } else if (t != cur && step == 0.0f) {
+            step = float((t - cur) / (std::max)(1.0, rampMs.load() * 0.001 * fs));
         }
         if (cur == t) {
+            step = 0.0f;
             if (cur != 1.0f) {
                 const size_t n = frames * size_t(chans);
                 for (size_t i = 0; i < n; ++i)
@@ -194,6 +224,9 @@ public:
         targetSeq.fetch_add(1);
     }
     double gainDb() const { return MasterDsp::detail::linToDb(target.load()); }
+    // the most the peak guard lets the playing song have (dB)
+    double capDb() const { return capDbNow.load(); }
+    static constexpr double kIntoLimiterDb = 3.0;
     // the gain put on the playing song's own channel before the mixer (video / MP3 / YouTube volume)
     void setSourceGain(float g) { sourceGain.store(g); }
     // a new song: measure from here
@@ -248,8 +281,9 @@ private:
     std::atomic<double> rampMs{300.0};
     std::atomic<float> sourceGain{1.0f};
     std::atomic<bool> resetAsked{false};
+    std::atomic<float> capDbNow{60.0f};
     // audio thread only
-    float cur = 1.0f, step = 0.0f;
+    float cur = 1.0f, step = 0.0f, songPeak = 0.0f;
     unsigned seenSeq = 0;
 };
 

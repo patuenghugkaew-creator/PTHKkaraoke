@@ -390,7 +390,7 @@ private:
     bool skipSaveOnExit = false;
     bool startMaximized = false;
     bool startFullScreen = false;
-    QMediaPlayer *videoPlayer;
+    QMediaPlayer *videoPlayer = nullptr;
     FrameVideoWidget *videoWidget;
     bool videoActive = false;   // a video or MP3 song is loaded (playing or paused)
     bool mediaIsAudio = false;  // ... and it is an MP3 song (lyrics from its .lrc)

@@ -1,6 +1,8 @@
 // MainWindow: construction / destruction, play(), help.
 // The rest of MainWindow is split by topic into MainWindow_*.cpp (see CLAUDE.md).
 #include "MainWindow_p.h"
+#include <windows.h>
+#include <psapi.h>
 
 MainWindow::MainWindow(QWidget *parent) :
     QMainWindow(parent),
@@ -39,7 +41,9 @@ MainWindow::MainWindow(QWidget *parent) :
     BASS_SetConfig(BASS_CONFIG_BUFFER, 100);
     BASS_SetConfig(BASS_CONFIG_UPDATEPERIOD, 10);
     BASS_SetConfig(BASS_CONFIG_MIDI_VOICES, nVoices);
-    BASS_SetConfig(BASS_CONFIG_MIDI_COMPACT, true);
+    // not with "load all" soundfonts: they stay in memory (see MidiSynthesizer::compactSoundfont)
+    BASS_SetConfig(BASS_CONFIG_MIDI_COMPACT,
+                   !QSettings(Config::CONFIG_APP_FILE_PATH, QSettings::IniFormat).value("SynthSoundfontsLoadAll", false).toBool());
     // End Init BASS
 
 
@@ -1190,6 +1194,67 @@ MainWindow::MainWindow(QWidget *parent) :
 
 
     QTimer::singleShot(0, this, [this]() { setupEdgePanel(); });
+
+    // Keep the player's memory in RAM. The SoundFonts ("load all") and the drum VSTi keep their
+    // samples in memory (~4 GB here); when the PC ran short of RAM, Windows moved parts of them to
+    // the page file, and a MIDI song crackled while the sound thread waited to read them back.
+    // A hard minimum working set (what the player uses now, at most 55% of the RAM) stops that.
+    // Checked again every 20 s: SoundFonts and VSTs are loaded and changed at any time.
+    {
+        QTimer *keepRam = new QTimer(this);
+        keepRam->setInterval(20000);
+        auto apply = []() {
+            static SIZE_T lastMin = 0;
+            PROCESS_MEMORY_COUNTERS_EX pm = {};
+            MEMORYSTATUSEX ms = {};
+            ms.dwLength = sizeof(ms);
+            if (!K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pm, sizeof(pm))
+                || !GlobalMemoryStatusEx(&ms))
+                return;
+            const SIZE_T mb = 1024 * 1024;
+            SIZE_T want = pm.PrivateUsage + 256 * mb;
+            want = (std::min)(want, SIZE_T(ms.ullTotalPhys / 100 * 55));
+            if (lastMin && (want > lastMin ? want - lastMin : lastMin - want) < 128 * mb)
+                return;
+            BOOL ok = SetProcessWorkingSetSizeEx(GetCurrentProcess(), want, want + 1024 * mb,
+                                                 QUOTA_LIMITS_HARDWS_MIN_ENABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE);
+            const DWORD err = ok ? 0 : GetLastError();
+            if (ok)
+                lastMin = want;
+            uiLog(QString("keep in RAM: minimum %1 MB (uses %2 MB, RAM %3 MB) %4")
+                      .arg(want / mb).arg(pm.PrivateUsage / mb).arg(ms.ullTotalPhys / mb)
+                      .arg(ok ? QString("ok") : QString("failed %1").arg(err)));
+        };
+        connect(keepRam, &QTimer::timeout, this, apply);
+        keepRam->start();
+        QTimer::singleShot(8000, this, apply);
+    }
+
+    // Debug logs only: how hard the master limiter works (MIDI songs crackled, 2026-12-06)
+    if (timingLogsOn()) {
+        QTimer *limLog = new QTimer(this);
+        limLog->setInterval(100);
+        connect(limLog, &QTimer::timeout, this, [this]() {
+            static float worstGr = 0.0f, worstPeak = -100.0f;
+            static int ticks = 0, hard = 0;
+            const MasterDsp::Meter m = midiPlayer()->midiSynthesizer()->masterMeter();
+            worstGr = (std::min)(worstGr, m.grDb);
+            worstPeak = (std::max)(worstPeak, m.peakDb);
+            if (m.grDb < -6.0f)
+                hard++;
+            if (++ticks < 50)
+                return;
+            if (worstGr < -3.0f || worstPeak > -0.5f)
+                uiLog(QString("limiter 5 s: worst %1 dB, >6 dB in %2/50, peak %3 dBFS, song gain %4 dB (peak cap %5 dB)")
+                          .arg(worstGr, 0, 'f', 1).arg(hard).arg(worstPeak, 0, 'f', 1)
+                          .arg(SongLevel::get().gainDb(), 0, 'f', 1).arg(SongLevel::get().capDb(), 0, 'f', 1));
+            ticks = hard = 0;
+            worstGr = 0.0f;
+            worstPeak = -100.0f;
+        });
+        limLog->start();
+    }
+
     uiLog("start-up: main window: done");
     // Menu
     connect(this, SIGNAL(customContextMenuRequested(const QPoint&)), this, SLOT(showContextMenu(const QPoint&)));
@@ -1198,6 +1263,16 @@ MainWindow::MainWindow(QWidget *parent) :
 MainWindow::~MainWindow()
 {
     stop();
+
+    // The video player goes first, unhooked from its picture surface: left to Qt it was deleted
+    // after the video widget that owns the surface, and the WMF backend crashed on closing
+    // (wmfengine.dll, ~QMediaPlayer -> the surface already gone).
+    if (videoPlayer) {
+        videoPlayer->stop();
+        videoPlayer->setVideoOutput(static_cast<QAbstractVideoSurface *>(nullptr));
+        delete videoPlayer;
+        videoPlayer = nullptr;
+    }
 
 
     delete synthMix;
