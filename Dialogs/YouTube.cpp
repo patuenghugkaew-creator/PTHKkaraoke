@@ -48,6 +48,19 @@ static void setLowPriorityProcess(QProcess *) {}
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QListWidget>
+#include <QLayout>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QScrollBar>
+#include <QStyledItemDelegate>
+#include <QTimer>
+#include <QToolTip>
+#include <QHelpEvent>
+#include <QAbstractItemView>
+#include <QScreen>
+#include <QSettings>
+#include <QTextLayout>
 #include <QProgressDialog>
 
 #ifdef PTHK_WEBENGINE
@@ -592,19 +605,312 @@ static QVector<YtItem> parseEntries(const QByteArray &json)
     return out;
 }
 
-// buttons sized to their text (the skinned dialog font is bigger than the default)
-static void fitButton(QPushButton *b)
+namespace {
+
+// genre chips: wrap to the next line like words
+class YtFlowLayout : public QLayout
 {
-    b->setAutoDefault(false);
-    b->setMinimumHeight(34);
-    b->setMinimumWidth(b->fontMetrics().horizontalAdvance(b->text()) + 30);
-}
+public:
+    explicit YtFlowLayout(QWidget *parent, int gap = 6) : QLayout(parent), gap(gap) { setContentsMargins(0, 0, 0, 0); }
+    ~YtFlowLayout() override { while (QLayoutItem *i = takeAt(0)) delete i; }
+    void addItem(QLayoutItem *i) override { items << i; }
+    int count() const override { return items.size(); }
+    QLayoutItem *itemAt(int i) const override { return items.value(i); }
+    QLayoutItem *takeAt(int i) override { return (i >= 0 && i < items.size()) ? items.takeAt(i) : nullptr; }
+    Qt::Orientations expandingDirections() const override { return {}; }
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int w) const override { return arrange(QRect(0, 0, w, 0), false); }
+    void setGeometry(const QRect &r) override { QLayout::setGeometry(r); arrange(r, true); }
+    QSize sizeHint() const override { return minimumSize(); }
+    QSize minimumSize() const override
+    {
+        QSize s;
+        for (QLayoutItem *i : items)
+            s = s.expandedTo(i->minimumSize());
+        return s;
+    }
+private:
+    int arrange(const QRect &r, bool apply) const
+    {
+        int x = r.x(), y = r.y(), lineH = 0;
+        for (QLayoutItem *i : items) {
+            const QSize s = i->sizeHint();
+            if (x + s.width() > r.right() + 1 && lineH > 0) {
+                x = r.x();
+                y += lineH + gap;
+                lineH = 0;
+            }
+            if (apply)
+                i->setGeometry(QRect(QPoint(x, y), s));
+            x += s.width() + gap;
+            lineH = qMax(lineH, s.height());
+        }
+        return y + lineH - r.y();
+    }
+    QList<QLayoutItem *> items;
+    int gap;
+};
+
+// compact song cards: thumbnail, title, YouTube badge + channel, length; "play now" and "queue" on each
+class YtCardDelegate : public QStyledItemDelegate
+{
+public:
+    std::function<void(int, bool)> onButton;   // row, true = play now
+    explicit YtCardDelegate(QObject *parent) : QStyledItemDelegate(parent) {}
+
+    static bool isSong(const QModelIndex &i) { return !i.data(Qt::UserRole).toString().isEmpty(); }
+    // "play now" above "queue" at the right, with their words (owner 2026-12-08: liked these better
+    // than round icon buttons)
+    static constexpr int kBtnW = 104, kBtnH = 32;
+    static QRect card(const QRect &r) { return r.adjusted(4, 4, -8, -4); }
+    static QRect playRect(const QRect &r) { const QRect c = card(r); return QRect(c.right() - 10 - kBtnW, c.center().y() - kBtnH - 3, kBtnW, kBtnH); }
+    static QRect queueRect(const QRect &r) { const QRect c = card(r); return QRect(c.right() - 10 - kBtnW, c.center().y() + 3, kBtnW, kBtnH); }
+
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &i) const override
+    {
+        return QSize(0, isSong(i) ? 106 : 42);
+    }
+
+    // a name in at most two lines, the second cut with "..."
+    static QStringList twoLines(const QString &text, const QFont &font, int width)
+    {
+        QStringList out;
+        QTextLayout tl(text, font);
+        tl.beginLayout();
+        int pos = 0;
+        for (int n = 0; n < 2; ++n) {
+            QTextLine line = tl.createLine();
+            if (!line.isValid())
+                break;
+            line.setLineWidth(width);
+            if (n == 1) {
+                out << QFontMetrics(font).elidedText(text.mid(pos), Qt::ElideRight, width);
+                break;
+            }
+            out << text.mid(pos, line.textLength()).trimmed();
+            pos += line.textLength();
+        }
+        tl.endLayout();
+        if (out.size() == 2 && out.at(1).isEmpty())
+            out.removeLast();
+        return out;
+    }
+
+    void paint(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &i) const override
+    {
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing, true);
+        p->setRenderHint(QPainter::SmoothPixmapTransform, true);
+        const QStringList lines = i.data(Qt::DisplayRole).toString().split('\n');
+        const QFont f = o.font;
+        if (!isSong(i)) {               // section header or "loading"
+            const bool wait = i.data(Qt::UserRole + 9).toString() == "wait";
+            QFont hf = f;
+            hf.setBold(!wait);
+            if (!wait)
+                hf.setPointSizeF(f.pointSizeF() + 2);
+            p->setFont(hf);
+            int x = o.rect.left() + 8;
+            if (!wait) {                // a bar in front of the section name
+                QLinearGradient g(0, o.rect.top(), 0, o.rect.bottom());
+                g.setColorAt(0, QColor("#8b5cf6"));
+                g.setColorAt(1, QColor("#d946ef"));
+                p->setPen(Qt::NoPen);
+                p->setBrush(g);
+                p->drawRoundedRect(QRectF(x, o.rect.center().y() - 10, 4, 20), 2, 2);
+                x += 12;
+            }
+            p->setPen(wait ? QColor("#94a3b8") : QColor("#ede9fe"));
+            const QRect tr(x, o.rect.top(), o.rect.right() - 8 - x, o.rect.height());
+            p->drawText(tr, Qt::AlignLeft | Qt::AlignVCenter,
+                        QFontMetrics(hf).elidedText(lines.join("  "), Qt::ElideRight, tr.width()));
+            p->restore();
+            return;
+        }
+
+        const QRect c = card(o.rect);
+        const bool sel = o.state & QStyle::State_Selected;
+        const bool hover = o.state & QStyle::State_MouseOver;
+        p->setPen(QPen(sel ? QColor("#8b5cf6") : QColor("#2a3552"), sel ? 1.5 : 1.0));
+        p->setBrush(sel ? QColor("#262f4d") : hover ? QColor("#1f2741") : QColor("#192036"));
+        p->drawRoundedRect(QRectF(c).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12);
+
+        // thumbnail
+        const QRect th(c.left() + 9, c.center().y() - 40, 144, 81);
+        QPainterPath clip;
+        clip.addRoundedRect(QRectF(th), 8, 8);
+        p->save();
+        p->setClipPath(clip);
+        p->fillRect(th, QColor("#0b0f1c"));
+        const QIcon icon = qvariant_cast<QIcon>(i.data(Qt::DecorationRole));
+        if (!icon.isNull()) {
+            const QPixmap pm = icon.pixmap(QSize(320, 180));
+            if (!pm.isNull()) {
+                QRect pr(QPoint(0, 0), pm.size().scaled(th.size(), Qt::KeepAspectRatioByExpanding));
+                pr.moveCenter(th.center());
+                p->drawPixmap(pr, pm);
+            }
+        }
+        p->restore();
+
+        const int tx = th.right() + 14;
+        const int tw = playRect(o.rect).left() - 14 - tx;
+        const QString channel = i.data(Qt::UserRole + 2).toString();
+        const bool local = i.data(Qt::UserRole).toString().startsWith("file:");
+
+        // title
+        QFont tf = f;
+        tf.setBold(true);
+        tf.setPointSizeF(f.pointSizeF() + 1);
+        const QFontMetrics tfm(tf);
+        const QStringList name = twoLines(lines.value(0), tf, tw);
+        QFont bf0 = f;
+        bf0.setPointSizeF(qMax(7.5, f.pointSizeF() - 1.5));
+        QFont sf0 = f;
+        sf0.setPointSizeF(qMax(8.0, f.pointSizeF() - 0.5));
+        const int blockH = name.size() * tfm.height() + 6 + QFontMetrics(bf0).height() + 2 + 4 + QFontMetrics(sf0).height();
+        p->setFont(tf);
+        p->setPen(QColor("#f8fafc"));
+        int y = c.center().y() - blockH / 2;
+        for (const QString &ln : name) {
+            p->drawText(QRect(tx, y, tw, tfm.height()), Qt::AlignLeft | Qt::AlignVCenter, ln);
+            y += tfm.height();
+        }
+        const QRect ttl(tx, y - tfm.height(), tw, tfm.height());
+
+        // badge + channel
+        QFont bf = bf0;
+        bf.setBold(true);
+        const QFontMetrics bfm(bf);
+        const QString badge = local ? QString::fromUtf8("ในเครื่อง") : QString::fromUtf8("\xE2\x96\xB6 YouTube");
+        const QRect br(tx, ttl.bottom() + 6, bfm.horizontalAdvance(badge) + 12, bfm.height() + 2);
+        p->setPen(Qt::NoPen);
+        p->setBrush(local ? QColor("#0f766e") : QColor("#dc2626"));
+        p->drawRoundedRect(QRectF(br), 4, 4);
+        p->setFont(bf);
+        p->setPen(Qt::white);
+        p->drawText(br, Qt::AlignCenter, badge);
+
+        QFont sf = sf0;
+        const QFontMetrics sfm(sf);
+        p->setFont(sf);
+        p->setPen(QColor("#cbd5e1"));
+        if (!local) {
+            const QRect cr(br.right() + 6, br.top(), tx + tw - br.right() - 6, br.height());
+            p->drawText(cr, Qt::AlignLeft | Qt::AlignVCenter, sfm.elidedText(channel, Qt::ElideRight, cr.width()));
+        }
+
+        // length, times sung, size ...
+        QString rest = lines.value(1);
+        if (rest.startsWith(channel))
+            rest = rest.mid(channel.length());
+        rest = rest.simplified();
+        p->setPen(QColor("#94a3b8"));
+        const QRect rr(tx, br.bottom() + 4, tw, sfm.height());
+        p->drawText(rr, Qt::AlignLeft | Qt::AlignVCenter, sfm.elidedText(rest, Qt::ElideRight, tw));
+
+        const QAbstractItemView *view = qobject_cast<const QAbstractItemView *>(o.widget);
+        const QPoint mouse = (view && hover) ? view->viewport()->mapFromGlobal(QCursor::pos()) : QPoint(-1, -1);
+        drawButton(p, playRect(o.rect), QString::fromUtf8("\xE2\x96\xB6 เล่นทันที"), false, playRect(o.rect).contains(mouse), f);
+        drawButton(p, queueRect(o.rect), QString::fromUtf8("+ เพิ่มคิว"), true, queueRect(o.rect).contains(mouse), f);
+        p->restore();
+    }
+
+    bool helpEvent(QHelpEvent *e, QAbstractItemView *view, const QStyleOptionViewItem &o, const QModelIndex &i) override
+    {
+        if (isSong(i) && e->type() == QEvent::ToolTip) {
+            if (playRect(o.rect).contains(e->pos())) {
+                QToolTip::showText(e->globalPos(), QString::fromUtf8("เล่นทันที"), view);
+                return true;
+            }
+            if (queueRect(o.rect).contains(e->pos())) {
+                QToolTip::showText(e->globalPos(), QString::fromUtf8("เพิ่มเข้าคิว"), view);
+                return true;
+            }
+        }
+        return QStyledItemDelegate::helpEvent(e, view, o, i);
+    }
+
+    bool editorEvent(QEvent *e, QAbstractItemModel *m, const QStyleOptionViewItem &o, const QModelIndex &i) override
+    {
+        if (isSong(i) && (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonRelease
+                          || e->type() == QEvent::MouseButtonDblClick)) {
+            const QPoint pos = static_cast<QMouseEvent *>(e)->pos();
+            const bool play = playRect(o.rect).contains(pos);
+            if (play || queueRect(o.rect).contains(pos)) {
+                if (e->type() == QEvent::MouseButtonRelease && onButton)
+                    onButton(i.row(), play);
+                return true;
+            }
+        }
+        return QStyledItemDelegate::editorEvent(e, m, o, i);
+    }
+
+private:
+    static void drawButton(QPainter *p, const QRect &r, const QString &text, bool primary, bool hot, QFont f)
+    {
+        if (primary) {
+            QLinearGradient g(r.topLeft(), r.topRight());
+            g.setColorAt(0, hot ? QColor("#8b5cf6") : QColor("#7c3aed"));
+            g.setColorAt(1, hot ? QColor("#e879f9") : QColor("#c026d3"));
+            p->setBrush(g);
+            p->setPen(Qt::NoPen);
+        } else {
+            p->setBrush(hot ? QColor("#2e3858") : QColor("#232c45"));
+            p->setPen(QPen(hot ? QColor("#8b5cf6") : QColor("#3b4a6e"), 1));
+        }
+        p->drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8);
+        f.setBold(true);
+        f.setPointSizeF(qMax(7.5, f.pointSizeF() - 1));
+        p->setFont(f);
+        p->setPen(Qt::white);
+        p->drawText(r, Qt::AlignCenter, text);
+    }
+};
+
+} // namespace
 
 YouTubeSearchDialog::YouTubeSearchDialog(QWidget *parent, const YtItem &seedItem)
     : QDialog(parent), seed(seedItem)
 {
     setWindowTitle(tr("ค้นหาเพลงจาก YouTube"));
-    resize(900, 680);
+    // taller than before and a little wider (560 x 760 was small; 60 % of the screen was too wide,
+    // owner 2026-12-08), or the size it was left at
+    {
+        QScreen *sc = parent ? parent->screen() : screen();
+        const QRect ag = sc ? sc->availableGeometry() : QRect(0, 0, 1920, 1040);
+        QSize want(qBound(620, int(ag.width() * 0.36), 760), qBound(600, int(ag.height() * 0.85), 1000));
+        const QSize kept = QSettings(Config::CONFIG_APP_FILE_PATH, QSettings::IniFormat).value("YouTube/WindowSize").toSize();
+        if (kept.isValid())
+            want = kept.boundedTo(ag.size()).expandedTo(QSize(640, 480));
+        resize(want);
+    }
+    QFont df = font();
+    df.setPointSizeF(10.5);
+    setFont(df);
+    setStyleSheet(
+        "QDialog { background: #0f1426; color: #e5e7eb; }"
+        "QLineEdit { background: #1a2135; border: 1px solid #2e3a5a; border-radius: 9px;"
+        "  padding: 4px 10px; color: #f1f5f9; selection-background-color: #7c3aed; }"
+        "QLineEdit:focus { border-color: #8b5cf6; }"
+        "QPushButton { background: #1e263c; border: 1px solid #33405f; border-radius: 8px;"
+        "  color: #e2e8f0; padding: 4px 12px; }"
+        "QPushButton:hover { background: #28324d; border-color: #8b5cf6; }"
+        "QPushButton#primary { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7c3aed, stop:1 #c026d3);"
+        "  border: none; color: white; font-weight: bold; }"
+        "QPushButton#chip { border-radius: 15px; padding: 3px 14px; background: #1a2135; }"
+        "QPushButton#chipHot { border-radius: 15px; padding: 3px 14px; border: none; color: white; font-weight: bold;"
+        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7c3aed, stop:1 #c026d3); }"
+        "QPushButton#chipIcon { border-radius: 15px; padding: 0px; background: transparent; border: 1px dashed #4b5b85;"
+        "  color: #a5b4fc; font-size: 15px; }"
+        "QPushButton#chipIcon:hover { border-style: solid; border-color: #8b5cf6; color: white; }"
+        "QListWidget { background: transparent; border: none; outline: none; }"
+        "QCheckBox { color: #cbd5e1; }"
+        "QLabel { color: #94a3b8; }"
+        "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }"
+        "QScrollBar::handle:vertical { background: #3b4766; border-radius: 4px; min-height: 30px; }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }");
     thumbDir = QDir::tempPath() + "/pthk-yt-thumbs";
     QDir().mkpath(thumbDir);
 
@@ -619,50 +925,57 @@ YouTubeSearchDialog::YouTubeSearchDialog(QWidget *parent, const YtItem &seedItem
     }
 
     edSearch = new QLineEdit(this);
-    edSearch->setPlaceholderText(tr("พิมพ์ชื่อเพลง หรือชื่อนักร้อง แล้วกด Enter"));
+    edSearch->setPlaceholderText(tr("พิมพ์ชื่อเพลง หรือชื่อนักร้อง"));
+    edSearch->setClearButtonEnabled(true);
+    edSearch->setMinimumHeight(40);
     QFont f = edSearch->font();
-    f.setPointSize(f.pointSize() + 3);
+    f.setPointSizeF(f.pointSizeF() + 1.5);
     edSearch->setFont(f);
     QPushButton *btnSearch = new QPushButton(tr("ค้นหา"), this);
+    btnSearch->setObjectName("primary");
+    btnSearch->setAutoDefault(false);
+    btnSearch->setMinimumSize(96, 40);
     chkKaraoke = new QCheckBox(tr("เฉพาะคาราโอเกะ"), this);
     chkKaraoke->setChecked(true);
 
     genreBox = new QWidget(this);
-    genreGrid = new QGridLayout(genreBox);
-    genreGrid->setContentsMargins(0, 0, 0, 0);
-    genreGrid->setSpacing(6);
+    genreGrid = new YtFlowLayout(genreBox, 6);
     buildGenreButtons();
 
     list = new QListWidget(this);
-    list->setIconSize(QSize(160, 90));
-    list->setSpacing(2);
-    QFont lf = list->font();
-    lf.setPointSize(lf.pointSize() + 2);
-    list->setFont(lf);
+    list->setIconSize(QSize(320, 180));
+    list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    list->verticalScrollBar()->setSingleStep(26);
+    list->setMouseTracking(true);
+    list->viewport()->setAttribute(Qt::WA_Hover);
+    YtCardDelegate *cards = new YtCardDelegate(list);
+    list->setItemDelegate(cards);
 
     lbStatus = new QLabel(this);
+    lbStatus->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 
-    QPushButton *btnPlay = new QPushButton(tr("เล่น"), this);
-    QPushButton *btnQueue = new QPushButton(tr("+ เพิ่มเข้าคิว"), this);
     QPushButton *btnSave = new QPushButton(tr("ดาวน์โหลดเก็บไว้"), this);
     QPushButton *btnClose = new QPushButton(tr("ปิด"), this);
-    for (QPushButton *b : { btnSearch, btnPlay, btnQueue, btnSave, btnClose })
-        fitButton(b);
+    for (QPushButton *b : { btnSave, btnClose }) {
+        b->setAutoDefault(false);
+        b->setMinimumHeight(34);
+    }
 
     QHBoxLayout *top = new QHBoxLayout();
+    top->setSpacing(8);
     top->addWidget(edSearch, 1);
     top->addWidget(btnSearch);
-    top->addWidget(chkKaraoke);
 
     QHBoxLayout *bottom = new QHBoxLayout();
     bottom->addWidget(lbStatus, 1);
-    bottom->addWidget(btnPlay);
-    bottom->addWidget(btnQueue);
     bottom->addWidget(btnSave);
     bottom->addWidget(btnClose);
 
     QVBoxLayout *v = new QVBoxLayout(this);
+    v->setContentsMargins(12, 12, 12, 10);
+    v->setSpacing(8);
     v->addLayout(top);
+    v->addWidget(chkKaraoke);
     v->addWidget(genreBox);
     v->addWidget(list, 1);
     v->addLayout(bottom);
@@ -681,11 +994,16 @@ YouTubeSearchDialog::YouTubeSearchDialog(QWidget *parent, const YtItem &seedItem
         emit addToQueue(it);
         lbStatus->setText(tr("เพิ่มเข้าคิวแล้ว: ") + it.title);
     };
+    cards->onButton = [this, play, queue](int row, bool now) {
+        list->setCurrentRow(row);
+        if (now)
+            QTimer::singleShot(0, this, play);   // not inside the list's own mouse handler
+        else
+            queue();
+    };
     connect(btnSearch, &QPushButton::clicked, this, &YouTubeSearchDialog::search);
     connect(edSearch, &QLineEdit::returnPressed, this, &YouTubeSearchDialog::search);
     connect(list, &QListWidget::itemActivated, this, play);
-    connect(btnPlay, &QPushButton::clicked, this, play);
-    connect(btnQueue, &QPushButton::clicked, this, queue);
     connect(btnSave, &QPushButton::clicked, this, [this]() {
         YtItem it = currentItem();
         if (!it.id.isEmpty())
@@ -698,6 +1016,7 @@ YouTubeSearchDialog::YouTubeSearchDialog(QWidget *parent, const YtItem &seedItem
 
 YouTubeSearchDialog::~YouTubeSearchDialog()
 {
+    QSettings(Config::CONFIG_APP_FILE_PATH, QSettings::IniFormat).setValue("YouTube/WindowSize", size());
     pendingThumbs.clear();
     pendingLocalThumbs.clear();
     // Search, suggestions and thumbnail downloads may still run (a song is usually picked before
@@ -716,13 +1035,13 @@ void YouTubeSearchDialog::buildGenreButtons()
         delete li;
     }
     QStringList names = YtHistory::genres();
-    static const int perRow = 6;
-    int n = 0;
-    auto place = [this, &n](QPushButton *b) {
-        fitButton(b);
-        b->setMinimumHeight(30);
-        genreGrid->addWidget(b, n / perRow, n % perRow);
-        n++;
+    auto place = [this](QPushButton *b) {
+        b->setAutoDefault(false);
+        if (b->objectName().isEmpty())
+            b->setObjectName("chip");
+        b->setFixedHeight(32);
+        b->setCursor(Qt::PointingHandCursor);
+        genreGrid->addWidget(b);
     };
 
     QPushButton *home = new QPushButton(tr("หน้าแรก"), genreBox);
@@ -755,11 +1074,35 @@ void YouTubeSearchDialog::buildGenreButtons()
     }
     QPushButton *rnd = new QPushButton(tr("สุ่มเพลง"), genreBox);
     rnd->setToolTip(tr("สุ่มจากเพลงที่เคยร้องและเพลงแนะนำ แล้วเพิ่มเข้าคิว"));
-    rnd->setStyleSheet("QPushButton { font-weight: bold; }");
+    rnd->setObjectName("chipHot");
     connect(rnd, &QPushButton::clicked, this, &YouTubeSearchDialog::pickRandom);
     place(rnd);
-    QPushButton *edit = new QPushButton(tr("แก้ไขปุ่ม..."), genreBox);
-    edit->setToolTip(tr("เพิ่ม / ลบ / เปลี่ยนปุ่มแนวเพลง"));
+    QPushButton *edit = new QPushButton(genreBox);
+    {   // a pencil, drawn (the pencil character is missing from the fonts of some PCs)
+        const qreal dpr = devicePixelRatioF();
+        QPixmap pm(QSize(18, 18) * dpr);
+        pm.setDevicePixelRatio(dpr);
+        pm.fill(Qt::transparent);
+        QPainter pp(&pm);
+        pp.setRenderHint(QPainter::Antialiasing);
+        pp.translate(9, 9);
+        pp.rotate(45);
+        pp.setPen(Qt::NoPen);
+        pp.setBrush(QColor("#c4b5fd"));
+        pp.drawRoundedRect(QRectF(-2.6, -8, 5.2, 11.5), 1.2, 1.2);    // body
+        QPainterPath tip;
+        tip.moveTo(-2.6, 4.5);
+        tip.lineTo(2.6, 4.5);
+        tip.lineTo(0, 8.5);
+        tip.closeSubpath();
+        pp.drawPath(tip);
+        pp.end();
+        edit->setIcon(QIcon(pm));
+        edit->setIconSize(QSize(18, 18));
+    }
+    edit->setToolTip(tr("แก้ไขปุ่มแนวเพลง (เพิ่ม / ลบ / เปลี่ยน)"));
+    edit->setObjectName("chipIcon");
+    edit->setFixedWidth(40);
     connect(edit, &QPushButton::clicked, this, &YouTubeSearchDialog::editGenres);
     place(edit);
 }
@@ -824,7 +1167,7 @@ void YouTubeSearchDialog::addHeader(const QString &text)
     f.setPointSize(f.pointSize() + 1);
     h->setFont(f);
     h->setForeground(QColor(0x3a, 0x7b, 0xd5));
-    h->setSizeHint(QSize(0, 38));
+    h->setSizeHint(QSize(0, 32));
 }
 
 QListWidgetItem *YouTubeSearchDialog::addSong(const YtItem &it, const QString &extra)
@@ -839,7 +1182,7 @@ QListWidgetItem *YouTubeSearchDialog::addSong(const YtItem &it, const QString &e
     li->setData(Qt::UserRole + 1, it.title);
     li->setData(Qt::UserRole + 2, it.channel);
     li->setData(Qt::UserRole + 3, it.seconds);
-    li->setSizeHint(QSize(0, 98));
+    li->setSizeHint(QSize(0, 78));
     QPixmap ph(160, 90);
     ph.fill(QColor(40, 40, 40));
     li->setIcon(QIcon(ph));
@@ -1091,7 +1434,7 @@ void YouTubeSearchDialog::showLocalVideos()
         li->setData(Qt::UserRole + 1, title);
         li->setData(Qt::UserRole + 2, tr("ในเครื่อง"));
         li->setData(Qt::UserRole + 3, 0);
-        li->setSizeHint(QSize(0, 98));
+        li->setSizeHint(QSize(0, 78));
         const QString thumb = localThumbFile(fi.absoluteFilePath());
         QPixmap pm;
         if (QFile::exists(thumb) && pm.load(thumb)) {

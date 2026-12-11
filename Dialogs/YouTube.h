@@ -105,6 +105,7 @@ void setGenres(const QStringList &list);
 class QListWidget;
 class QListWidgetItem;
 class QGridLayout;
+class QLayout;
 
 // Search YouTube by song name (yt-dlp "ytsearch", no API key) and pick songs from a list.
 // Opens on a home page: songs sung lately / most, YouTube's "Mix" after the current (or last)
@@ -152,7 +153,7 @@ private:
     QListWidget *list;
     QLabel *lbStatus;
     QWidget *genreBox;
-    QGridLayout *genreGrid;
+    QLayout *genreGrid;               // genre chips (flow layout)
     QPointer<QProcess> proc;            // search
     QPointer<QProcess> mixProc;         // suggestions
     QString thumbDir;
