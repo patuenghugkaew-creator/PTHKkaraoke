@@ -167,8 +167,10 @@ public:
         // Peak guard. The gain comes from the loudness, but MIDI songs (sharp drum hits) have peaks far
         // above it: a quiet song got +11 dB and the master limiter then pressed 10-15 dB off every hit,
         // which crackled ("กรุก กราก", 2026-12-06). The gain may push the loudest peak heard in this song
-        // at most kIntoLimiterDb past the limiter's ceiling (-1 dBFS at the output); the cap only falls
-        // during a song (this block's peak counts before the gain is put on).
+        // at most kIntoLimiterDb past the limiter's ceiling (-1 dBFS at the output). The held peak sinks
+        // kPeakDecayDbPerSec, so one hit does not keep the whole song low (with 3 dB and a peak held for
+        // the whole song, MIDI songs played 7-19 dB under their level, 2026-12-09).
+        // This block's peak counts before the gain is put on.
         {
             const size_t n = frames * size_t(chans);
             float pk = 0.0f;
@@ -177,6 +179,8 @@ public:
                 if (a > pk)
                     pk = a;
             }
+            if (fs > 0)
+                songPeak *= float(MasterDsp::detail::dbToLin(-kPeakDecayDbPerSec * double(frames) / fs));
             if (pk > songPeak)
                 songPeak = pk;
         }
@@ -226,7 +230,8 @@ public:
     double gainDb() const { return MasterDsp::detail::linToDb(target.load()); }
     // the most the peak guard lets the playing song have (dB)
     double capDb() const { return capDbNow.load(); }
-    static constexpr double kIntoLimiterDb = 3.0;
+    static constexpr double kIntoLimiterDb = 9.0;
+    static constexpr double kPeakDecayDbPerSec = 0.5;
     // the gain put on the playing song's own channel before the mixer (video / MP3 / YouTube volume)
     void setSourceGain(float g) { sourceGain.store(g); }
     // a new song: measure from here
