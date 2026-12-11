@@ -1943,9 +1943,9 @@ void MainWindow::play(int index, int position)
 
     // idle music in medley mode: its own tempo changes too (MidiPlayer::load made it one tempo)
     if (idlePlaying && player->midiFile())
-        player->midiFile()->setSingleTempo(false);
+        player->midiSequencer()->setSingleTempo(false);
     if (songInMedley() && player->midiFile() && !player->midiFile()->events().isEmpty()) {
-        player->midiFile()->setSingleTempo(true);
+        player->midiSequencer()->setSingleTempo(true);
         const int baseBpm = player->currentBpm() - player->bpmSpeed();
         const int targetBpm = player->medleyBPM() > 0 ? MidiPlayer::fitLockedBpm(player->medleyBPM(), baseBpm, player->medleyKeepFarSongs()) : player->currentBpm();
         player->setBpmSpeed(targetBpm - baseBpm);

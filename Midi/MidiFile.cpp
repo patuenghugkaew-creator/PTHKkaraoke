@@ -373,7 +373,7 @@ float MidiFile::timeFromTick(uint32_t tick, int bpmSpeed)
     case PPQ: {
         float tempo_event_time = 0.0;
         uint32_t tempo_event_tick = 0;
-        float tempo = 120.0 + bpmSpeed;
+        float tempo = qMax(20.0f, 120.0f + bpmSpeed);
 
         for (MidiEvent* e : fTempoEvents) {
             if (e->tick() >= tick) {
@@ -382,7 +382,7 @@ float MidiFile::timeFromTick(uint32_t tick, int bpmSpeed)
             tempo_event_time +=
                 (((float)(e->tick() - tempo_event_tick)) / fResolution / (tempo / 60));
             tempo_event_tick = e->tick();
-            tempo = e->bpm() + bpmSpeed;
+            tempo = qMax(20.0f, float(e->bpm() + bpmSpeed));
 
             if (_singleTempo)
                 break;
@@ -411,7 +411,7 @@ uint32_t MidiFile::tickFromTime(float time, int bpmSpeed)
     case PPQ: {
         float tempo_event_time = 0.0;
         uint32_t tempo_event_tick = 0;
-        float tempo = 120.0 + bpmSpeed;
+        float tempo = qMax(20.0f, 120.0f + bpmSpeed);
 
         for (MidiEvent* e : fTempoEvents) {
             float next_tempo_event_time =
@@ -420,7 +420,7 @@ uint32_t MidiFile::tickFromTime(float time, int bpmSpeed)
             if (next_tempo_event_time >= time) break;
             tempo_event_time = next_tempo_event_time;
             tempo_event_tick = e->tick();
-            tempo = e->bpm() + bpmSpeed;
+            tempo = qMax(20.0f, float(e->bpm() + bpmSpeed));
 
             if (_singleTempo)
                 break;
@@ -447,7 +447,7 @@ uint32_t MidiFile::tickFromTimeMs(long msTime, int bpmSpeed)
     case PPQ: {
         float tempo_event_time = 0.0;
         uint32_t tempo_event_tick = 0;
-        float tempo = 120.0 + bpmSpeed;
+        float tempo = qMax(20.0f, 120.0f + bpmSpeed);
 
         for (MidiEvent* e : fTempoEvents) {
             float next_tempo_event_time =
@@ -456,7 +456,7 @@ uint32_t MidiFile::tickFromTimeMs(long msTime, int bpmSpeed)
             if (next_tempo_event_time >= msTime) break;
             tempo_event_time = next_tempo_event_time;
             tempo_event_tick = e->tick();
-            tempo = e->bpm() + bpmSpeed;
+            tempo = qMax(20.0f, float(e->bpm() + bpmSpeed));
 
             if (_singleTempo)
                 break;

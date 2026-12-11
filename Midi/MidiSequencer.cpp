@@ -568,24 +568,58 @@ void MidiSequencer::setPositionTick(int t)
 
 void MidiSequencer::setBpmSpeed(int sp)
 {
-    if (sp == _midiSpeed)
-        return;
-
-    if ((_midiBpm + sp) < 20 || (_midiBpm + sp) > 250)
-        return;
-
     _mutex.lock();
+    if ((_midiBpm + sp) < 20 || (_midiBpm + sp) > 250) {
+        _mutex.unlock();
+        return;
+    }
+    const int currentSp = _midiChangeBpmSpeed ? _midiSpeedTemp : _midiSpeed;
+    if (sp == currentSp) {
+        _mutex.unlock();
+        return;
+    }
 
     if (_playing) {
         _midiSpeedTemp = sp;
         _midiChangeBpmSpeed = true;
+        _waitCondition.wakeAll();
     } else {
         _midiSpeed = sp;
     }
-
+    const int newBpm = _midiBpm + sp;
     _mutex.unlock();
 
-    emit bpmChanged(_midiBpm + sp);
+    emit bpmChanged(newBpm);
+}
+
+void MidiSequencer::setSingleTempo(bool single)
+{
+    _mutex.lock();
+    if (_midi->isSingleTempo() != single) {
+        _midi->setSingleTempo(single);
+        if (!_midi->tempoEvents().isEmpty()) {
+            if (single) {
+                _midiBpm = _midi->tempoEvents()[0]->bpm();
+            } else {
+                int activeBpm = _midi->tempoEvents()[0]->bpm();
+                const uint32_t curTick = uint32_t(qMax(0, _positionTick));
+                for (MidiEvent *te : _midi->tempoEvents()) {
+                    if (te->tick() <= curTick)
+                        activeBpm = te->bpm();
+                    else
+                        break;
+                }
+                _midiBpm = activeBpm;
+            }
+        }
+        if (_playing) {
+            if (!_midiChangeBpmSpeed)
+                _midiSpeedTemp = _midiSpeed;
+            _midiChangeBpmSpeed = true;
+            _waitCondition.wakeAll();
+        }
+    }
+    _mutex.unlock();
 }
 
 bool MidiSequencer::load(const QString &file, bool seekFileChunkID)
@@ -661,11 +695,19 @@ void MidiSequencer::setStartTick(int tick)
 
 void MidiSequencer::setEndTick(int tick)
 {
+    QMutexLocker lk(&_mutex);
     if (_midi->events().isEmpty()) return;
     if (tick == 0) {
         _endTick = 0;
         if (_endEvent != nullptr) {
-            _midi->takeEvent(_endEventIndex);
+            if (_endEventIndex >= 0 && _endEventIndex < _midi->events().size()
+                    && _midi->events().at(_endEventIndex) == _endEvent) {
+                _midi->takeEvent(_endEventIndex);
+            } else {
+                const int idx = _midi->events().indexOf(_endEvent);
+                if (idx >= 0)
+                    _midi->takeEvent(idx);
+            }
             delete _endEvent;
             _endEvent = nullptr;
             _endEventIndex = 0;
@@ -675,7 +717,14 @@ void MidiSequencer::setEndTick(int tick)
         if (_endEvent == nullptr) {
             _endEvent = new MidiEvent();
         } else {
-            _midi->takeEvent(_endEventIndex);
+            if (_endEventIndex >= 0 && _endEventIndex < _midi->events().size()
+                    && _midi->events().at(_endEventIndex) == _endEvent) {
+                _midi->takeEvent(_endEventIndex);
+            } else {
+                const int idx = _midi->events().indexOf(_endEvent);
+                if (idx >= 0)
+                    _midi->takeEvent(idx);
+            }
         }
         _endEvent->setTick(tick);
 
@@ -702,6 +751,8 @@ void MidiSequencer::setEndTick(int tick)
         _endEventIndex = index;
         _midi->insertEvent(_endEventIndex, _endEvent);
     }
+    if (_playing)
+        _waitCondition.wakeAll();
 }
 
 void MidiSequencer::setCutStartBar(int bar)
@@ -1446,36 +1497,68 @@ void MidiSequencer::run()
         }
 
         // Tell the player shortly before the cut-out so the next medley song can pre-start.
-        if (!_endAnnounced && (_endEvent != nullptr) && (_endTick > 0)) {
-            const double endMs = _midi->timeFromTick(uint32_t(_endEvent->tick()), _midiSpeed) * 1000.0;
-            const double remain = endMs - double(_startPlayTime) - _eTimer->nsecsElapsed() / 1000000.0;
-            if (remain <= 400.0 || _midi->events()[i]->tick() >= _endEvent->tick()) {
-                _endAnnounced = true;
-                emit endApproaching(clockMs() + qMax(0.0, remain));
+        int endTk = 0;
+        bool hasEndEv = false;
+        uint32_t curEvTick = 0;
+        {
+            QMutexLocker lk(&_mutex);
+            if (i >= _midi->events().count())
+                break;
+            curEvTick = _midi->events()[i]->tick();
+            if (_endEvent != nullptr && _endTick > 0) {
+                hasEndEv = true;
+                endTk = _endTick;
+            }
+            if (!_endAnnounced && hasEndEv) {
+                const double endMs = _midi->timeFromTick(uint32_t(endTk), _midiSpeed) * 1000.0;
+                const double remain = endMs - double(_startPlayTime) - _eTimer->nsecsElapsed() / 1000000.0;
+                if (remain <= 400.0 || curEvTick >= uint32_t(endTk)) {
+                    _endAnnounced = true;
+                    const double targetEndClock = clockMs() + qMax(0.0, remain);
+                    lk.unlock();
+                    emit endApproaching(targetEndClock);
+                }
             }
         }
 
-        if ((_endEvent != nullptr) && (_endTick > 0) && _midi->events()[i]->tick() >= _endEvent->tick()) {
+        if (hasEndEv && endTk > 0 && curEvTick >= uint32_t(endTk)) {
             if (_playing) {
                 _mutex.lock();
-                long endTime = (_midi->timeFromTick(uint32_t(_endEvent->tick()), _midiSpeed) * 1000);
-                long waitTime = endTime - _startPlayTime - _eTimer->elapsed();
-                if (waitTime > 2) {
-                    _waitCondition.wait(&_mutex, waitTime - 1);
-                    while ((_midi->timeFromTick(uint32_t(_endEvent->tick()), _midiSpeed) * 1000) - _startPlayTime - _eTimer->elapsed() > 0) {
-                        if (!_playing) break;
+                while (_playing) {
+                    if (_midiChangeBpmSpeed) {
+                        _midiSpeed = _midiSpeedTemp;
+                        _midiChangeBpmSpeed = false;
+                        const uint32_t anchorTick = (i > 0 && i - 1 < _midi->events().size())
+                            ? _midi->events()[i - 1]->tick()
+                            : uint32_t(qMax(0, _positionTick));
+                        _startPlayTime = long(_midi->timeFromTick(anchorTick, _midiSpeed) * 1000);
+                        _eTimer->restart();
                     }
-                } else if (waitTime > 0) {
-                    while ((_midi->timeFromTick(uint32_t(_endEvent->tick()), _midiSpeed) * 1000) - _startPlayTime - _eTimer->elapsed() > 0) {
-                        if (!_playing) break;
+                    if (_endEvent == nullptr || _endTick <= 0)
+                        break;
+                    const long endTime = long(_midi->timeFromTick(uint32_t(_endTick), _midiSpeed) * 1000);
+                    const long remain = endTime - _startPlayTime - _eTimer->elapsed();
+                    if (remain <= 0)
+                        break;
+                    if (remain > 2) {
+                        _waitCondition.wait(&_mutex, qMin(remain - 1, 50L));
+                        continue;
                     }
                 }
-                // The exact moment the last bar ended, minus however late this thread woke up.
-                const double overshoot = (double(_startPlayTime) + _eTimer->nsecsElapsed() / 1000000.0) - double(endTime);
-                _idealEndClockMs = clockMs() - qMax(0.0, overshoot);
-                _positionMs = endTime;
-                _positionTick = _endEvent->tick();
+                const bool stillCut = (_endEvent != nullptr && _endTick > 0);
+                if (stillCut) {
+                    endTk = _endTick;
+                    const long endTime = long(_midi->timeFromTick(uint32_t(endTk), _midiSpeed) * 1000);
+                    const double overshoot = (double(_startPlayTime) + _eTimer->nsecsElapsed() / 1000000.0) - double(endTime);
+                    _idealEndClockMs = clockMs() - qMax(0.0, overshoot);
+                    _positionMs = endTime;
+                    _positionTick = endTk;
+                }
                 _mutex.unlock();
+                if (!stillCut) {
+                    --i;
+                    continue;
+                }
             }
             // Release sustain pedal & notes on melodic channels ONLY (keep Channel 9 drums ringing!)
             auto releaseMelodic = [this]() {
@@ -1507,7 +1590,7 @@ void MidiSequencer::run()
             // crash + kick on the next beat 1, and the song ends a beat later.
             if (_playing && (_endHitHold || endingFill)) {
                 // land on beat 1, ring 1 beat, fade 1 beat, then silence (no chop)
-                QVector<RhythmBridgeEvent> tail = softStopEvents(i, int(_endEvent->tick()));
+                QVector<RhythmBridgeEvent> tail = softStopEvents(i, endTk);
                 if (endingFill) {
                     tail += drumFillBar(grooveOrPlain());
                     tail.append({ 4.0, MidiEventType::NoteOn, 9, 49, 120 });   // crash
@@ -1562,39 +1645,56 @@ void MidiSequencer::run()
 
         _mutex.lock();
 
+        if (i >= _midi->events().count()) {
+            _mutex.unlock();
+            break;
+        }
+
         if (_midi->events()[i]->eventType() != MidiEventType::Meta) {
 
             uint32_t tick = _midi->events()[i]->tick();
 
             if (_midiChangeBpmSpeed) {
-                _midiChangeBpmSpeed = false;
                 _midiSpeed = _midiSpeedTemp;
-                _startPlayTime = _midi->timeFromTick(_midi->events()[i-1]->tick(), _midiSpeed) * 1000;
+                _midiChangeBpmSpeed = false;
+                const uint32_t anchorTick = (i > 0) ? _midi->events()[i - 1]->tick() : uint32_t(qMax(0, _positionTick));
+                _startPlayTime = long(_midi->timeFromTick(anchorTick, _midiSpeed) * 1000);
                 _eTimer->restart();
             }
 
-            long eventTime = (_midi->timeFromTick(tick, _midiSpeed)  * 1000);
-            long waitTime = eventTime - _startPlayTime  - _eTimer->elapsed();
-
-            if (waitTime > 2) {
-                _waitCondition.wait(&_mutex, waitTime - 1);
-                // woken by a drum hold press: this note is still ahead; run the hold check now
-                if (_playing && _holdRequested.load() && !_holdActive.load()
-                        && (_holdTick < 0 || int(tick) >= _holdTick)) {
-                    _mutex.unlock();
-                    --i;
+            bool restartEvent = false;
+            while (_playing && !_midiChangeBpmSpeed) {
+                const long eventTime = long(_midi->timeFromTick(tick, _midiSpeed) * 1000);
+                const long remain = eventTime - _startPlayTime - _eTimer->elapsed();
+                if (remain <= 0)
+                    break;
+                if (remain > 2) {
+                    _waitCondition.wait(&_mutex, qMin(remain - 1, 50L));
+                    if (!_playing)
+                        break;
+                    if (_holdRequested.load() && !_holdActive.load()
+                            && (_holdTick < 0 || int(tick) >= _holdTick)) {
+                        restartEvent = true;
+                        break;
+                    }
+                    if (_midiChangeBpmSpeed) {
+                        restartEvent = true;
+                        break;
+                    }
                     continue;
                 }
-                while ((_midi->timeFromTick(tick, _midiSpeed) * 1000) - _startPlayTime - _eTimer->elapsed() > 0) {
-                    if (!_playing) break;
-                }
-            } else if (waitTime > 0) {
-                while ((_midi->timeFromTick(tick, _midiSpeed) * 1000) - _startPlayTime - _eTimer->elapsed() > 0) {
-                    if (!_playing) break;
-                }
+            }
+            if (!_playing) {
+                _mutex.unlock();
+                break;
+            }
+            if (restartEvent || _midiChangeBpmSpeed) {
+                _mutex.unlock();
+                --i;
+                continue;
             }
 
-            _positionMs = eventTime;
+            _positionMs = long(_midi->timeFromTick(tick, _midiSpeed) * 1000);
 
 
         } else { // Meta event

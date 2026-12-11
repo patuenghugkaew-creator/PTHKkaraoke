@@ -36,10 +36,13 @@ void MainWindow::applyMedleyToPlayingSong()
     if (!songInMedley())         // (idle music keeps its own tempo)
         return;
     if (player->midiFile() && !player->midiFile()->events().isEmpty()) {
-        player->midiFile()->setSingleTempo(true);
-        const int baseBpm = player->currentBpm() - player->bpmSpeed();
-        const int targetBpm = player->medleyBPM() > 0 ? MidiPlayer::fitLockedBpm(player->medleyBPM(), baseBpm, player->medleyKeepFarSongs()) : player->currentBpm();
-        player->setBpmSpeed(targetBpm - baseBpm);
+        const int origBaseBpm = player->currentBpm() - player->bpmSpeed();
+        const int targetBpm = player->medleyBPM() > 0
+            ? MidiPlayer::fitLockedBpm(player->medleyBPM(), origBaseBpm, player->medleyKeepFarSongs())
+            : player->currentBpm();
+        player->midiSequencer()->setSingleTempo(true);
+        const int singleBaseBpm = player->currentBpm() - player->bpmSpeed();
+        player->setBpmSpeed(targetBpm - singleBaseBpm);
         playingSong.setBpmSpeed(player->bpmSpeed());
         player->midiSequencer()->applyAutoMedleyBounds(lyrWidget->curData(),
                                                        playingSong.cutStartBar(),
@@ -536,6 +539,7 @@ void MainWindow::turnOffMedley()
         if (wasMedley && player->midiFile() && !player->midiFile()->events().isEmpty()) {
             int key = 0, speed = 0;
             db->songPrefs(playingSong.songType(), playingSong.path(), &key, &speed);
+            player->midiSequencer()->setSingleTempo(false);
             player->setBpmSpeed(speed);
             playingSong.setBpmSpeed(speed);
             ui->songDetail->setDetail(&playingSong);
@@ -598,10 +602,13 @@ void MainWindow::addToPlaylist(Song *song)
     applyRememberedPrefs(songToAdd);
 
     if (!idlePlaying && player->isUseMedley() && player->midiFile() && !player->midiFile()->events().isEmpty()) {
-        player->midiFile()->setSingleTempo(true);
-        const int baseBpm = player->currentBpm() - player->bpmSpeed();
-        const int targetBpm = player->medleyBPM() > 0 ? MidiPlayer::fitLockedBpm(player->medleyBPM(), baseBpm, player->medleyKeepFarSongs()) : player->currentBpm();
-        player->setBpmSpeed(targetBpm - baseBpm);
+        const int origBaseBpm = player->currentBpm() - player->bpmSpeed();
+        const int targetBpm = player->medleyBPM() > 0
+            ? MidiPlayer::fitLockedBpm(player->medleyBPM(), origBaseBpm, player->medleyKeepFarSongs())
+            : player->currentBpm();
+        player->midiSequencer()->setSingleTempo(true);
+        const int singleBaseBpm = player->currentBpm() - player->bpmSpeed();
+        player->setBpmSpeed(targetBpm - singleBaseBpm);
         playingSong.setBpmSpeed(player->bpmSpeed());
         player->midiSequencer()->applyAutoMedleyBounds(lyrWidget->curData(), playingSong.cutStartBar(), playingSong.cutEndBar(), lyrWidget->lastActiveLyricTick(), player->medleySkipIntro(), player->medleyAutoCutOutro(), player->medleyWaitBars(), player->medleyQuantizeBar(), player->medleyIntroLeadInBars());
     }

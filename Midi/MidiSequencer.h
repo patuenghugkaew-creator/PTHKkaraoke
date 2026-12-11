@@ -25,8 +25,8 @@ public:
     bool isSeqStopped() { return _stopped; }
     bool isSeqPaused() { return (!_playing && !_stopped) ? true : false; }
 
-    int bpmSpeed() { return _midiSpeed; }
-    int currentBpm() { return _midiBpm + _midiSpeed; }
+    int bpmSpeed() { return _midiChangeBpmSpeed ? _midiSpeedTemp : _midiSpeed; }
+    int currentBpm() { return _midiBpm + bpmSpeed(); }
 
     int beatCount();
     int currentBeat();
@@ -37,6 +37,7 @@ public:
 
     void setPositionTick(int t);
     void setBpmSpeed(int sp);
+    void setSingleTempo(bool single);
 
 
     bool load(const QString &file, bool seekFileChunkID = false);

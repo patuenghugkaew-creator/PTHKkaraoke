@@ -268,10 +268,13 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
     }
     case Qt::Key_F4: {
         if (songInMedley() && player->midiFile() && !player->midiFile()->events().isEmpty()) {
-        player->midiFile()->setSingleTempo(true);
-        const int baseBpm = player->currentBpm() - player->bpmSpeed();
-        const int targetBpm = player->medleyBPM() > 0 ? MidiPlayer::fitLockedBpm(player->medleyBPM(), baseBpm, player->medleyKeepFarSongs()) : player->currentBpm();
-        player->setBpmSpeed(targetBpm - baseBpm);
+        const int origBaseBpm = player->currentBpm() - player->bpmSpeed();
+        const int targetBpm = player->medleyBPM() > 0
+            ? MidiPlayer::fitLockedBpm(player->medleyBPM(), origBaseBpm, player->medleyKeepFarSongs())
+            : player->currentBpm();
+        player->midiSequencer()->setSingleTempo(true);
+        const int singleBaseBpm = player->currentBpm() - player->bpmSpeed();
+        player->setBpmSpeed(targetBpm - singleBaseBpm);
         playingSong.setBpmSpeed(player->bpmSpeed());
         player->midiSequencer()->applyAutoMedleyBounds(lyrWidget->curData(), playingSong.cutStartBar(), playingSong.cutEndBar(), lyrWidget->lastActiveLyricTick(), player->medleySkipIntro(), player->medleyAutoCutOutro(), player->medleyWaitBars(), player->medleyQuantizeBar(), player->medleyIntroLeadInBars());
     }
