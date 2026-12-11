@@ -295,10 +295,21 @@ void loadSoundfonts(QSplashScreen *splash, MidiSynthesizer *synth)
         if (rel != sfList.at(i)) { sfList[i] = rel; sfRelocated = true; }
     }
     if (sfRelocated) settings.setValue("SynthSoundfonts", sfList);
-    if (sfList.isEmpty()) {
+    auto scanAppSoundfonts = []() {
+        QStringList list;
         QDir sfDir(qApp->applicationDirPath() + "/SoundFonts");
         for (const QFileInfo &fi : sfDir.entryInfoList(QStringList() << "*.sf2" << "*.SF2", QDir::Files, QDir::Name))
-            sfList.append(QDir::fromNativeSeparators(fi.absoluteFilePath()));
+            list.append(QDir::fromNativeSeparators(fi.absoluteFilePath()));
+        for (int i = 1; i < list.size(); ++i) {
+            if (QFileInfo(list.at(i)).fileName().compare(QStringLiteral("PTHK-Thai.sf2"), Qt::CaseInsensitive) == 0) {
+                list.move(i, 0);
+                break;
+            }
+        }
+        return list;
+    };
+    if (sfList.isEmpty()) {
+        sfList = scanAppSoundfonts();
         if (!sfList.isEmpty())
             settings.setValue("SynthSoundfonts", sfList);
     }
@@ -316,9 +327,8 @@ void loadSoundfonts(QSplashScreen *splash, MidiSynthesizer *synth)
     }
     settings.endArray();
     if (synth->soundfontFiles().isEmpty()) {
-        QDir sfDir(qApp->applicationDirPath() + "/SoundFonts");
-        for (const QFileInfo &fi : sfDir.entryInfoList(QStringList() << "*.sf2" << "*.SF2", QDir::Files, QDir::Name)) {
-            if (synth->addSoundfont(QDir::fromNativeSeparators(fi.absoluteFilePath())))
+        for (const QString &sfPath : scanAppSoundfonts()) {
+            if (synth->addSoundfont(sfPath))
                 synth->setSoundfontVolume(synth->soundfontFiles().count() - 1, 1.0f);
         }
     }

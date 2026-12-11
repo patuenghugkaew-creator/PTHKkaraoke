@@ -3,7 +3,7 @@
 ; Expects the deployed program in D:\REA\PTHK-Build\deploy (see D:\REA\build-pthk.ps1).
 
 #ifndef AppVersion
-  #define AppVersion "1.3.0"
+  #define AppVersion "1.3.1"
 #endif
 #define MyAppName "PTHK Karaoke"
 #define MyAppPublisher "PTHK"
@@ -95,8 +95,12 @@ Source: "{#DeployDir}\Data\Database.db3"; DestDir: "{app}\Data"; Tasks: portable
 ; on the program's first start (Config.cpp importProfileData): a running PTHK Karaoke keeps it open,
 ; and Setup could not read it (it stopped with "cancelled").
 Source: "{%USERPROFILE}\.PTHKKaraoke\Config\*"; DestDir: "{app}\Config"; Tasks: portable; Check: FirstOneFolderInstall; Flags: external skipifsourcedoesntexist onlyifdoesntexist recursesubdirs createallsubdirs uninsneveruninstall
-; the default sound for MIDI songs: GeneralUser GS by S. Christian Collins (free to redistribute,
-; licence shipped next to it). The deploy folder's own SoundFonts / VST are never packed (third-party).
+; bundled SoundFonts: GeneralUser GS (free to redistribute, licence next to it). PTHK-Thai.sf2 holds
+; eXtreme samples, so it goes only into a private installer built with /DWithThaiSoundfont (the owner's
+; own PCs), never into the public GitHub release. The deploy folder's own SoundFonts / VST are never packed.
+#ifdef WithThaiSoundfont
+Source: "D:\SoundFonts\PTHK-Thai.sf2"; DestDir: "{app}\SoundFonts"; Flags: ignoreversion
+#endif
 Source: "D:\REA\downloads\GeneralUser-GS\GeneralUser-GS.sf2"; DestDir: "{app}\SoundFonts"; Flags: ignoreversion
 Source: "D:\REA\downloads\GeneralUser-GS\LICENSE.txt"; DestDir: "{app}\SoundFonts"; DestName: "GeneralUser-GS-LICENSE.txt"; Flags: ignoreversion
 Source: "..\NOTICE.txt"; DestDir: "{app}"; Flags: ignoreversion

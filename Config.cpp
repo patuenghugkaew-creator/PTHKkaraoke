@@ -238,6 +238,12 @@ static void autoBindAppFolders(const QString &appDir)
         while (it.hasNext())
             found << it.next();
         found.sort(Qt::CaseInsensitive);
+        for (int i = 1; i < found.size(); ++i) {
+            if (QFileInfo(found.at(i)).fileName().compare(QStringLiteral("PTHK-Thai.sf2"), Qt::CaseInsensitive) == 0) {
+                found.move(i, 0);
+                break;
+            }
+        }
         if (!found.isEmpty())
             st.setValue("SynthSoundfonts", found);
     }

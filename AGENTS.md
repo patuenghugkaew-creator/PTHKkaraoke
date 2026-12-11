@@ -15,6 +15,6 @@ The most important rules, in short (details in the two files):
 - Build only the program (`D:\REA\build-pthk.ps1`, output in `D:\REA\PTHK-Build\deploy`). Never build the installer (Setup.exe) unless the owner asks.
 - After a build you may close the running program yourself, copy the new build into `deploy`, and then always start the program again.
 - Never send key presses or clicks into the program while the owner is using it.
-- Never put third-party songs, sound fonts or sound files (eXtreme Karaoke, SIBSIB) into the installer or this repository.
+- Never put third-party songs or sound effect files (eXtreme Karaoke, SIBSIB) into the installer or this repository. Exception set by the owner: a private installer for the owner's own PCs may bundle D:\SoundFonts\PTHK-Thai.sf2 (ISCC /DWithThaiSoundfont); the public GitHub release never does (it holds eXtreme samples). Never commit .sf2 files into git.
 - Save source files as UTF-8 without a BOM. Do not block the UI thread. Report honestly what was tested and what was not.
 - Keep `HANDOFF.md` up to date when you finish a piece of work, so the next assistant can continue.
