@@ -238,6 +238,8 @@ public:
     bool fitBarQueued = false;
     void fitControlBar();
     void toggleDrumHold();
+    void stepPlayingKey(int step);              // Insert / Delete and the phone app: the playing song's key
+    void toggleVocalCut();                      // * and the phone app: vocal on / off
     void songUnplayable(const QString &reason);
     // deleting a song (a wrong copy among same-named songs): out of the song list and the queue,
     // its files to the Recycle Bin if asked

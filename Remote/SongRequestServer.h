@@ -42,6 +42,10 @@ public:
     std::function<QJsonArray(const QString &text)> searchLibrary;   // [{key,title,artist}]
     std::function<QJsonObject()> queueState;                        // {now:{title,artist}, queue:[...]}
     std::function<bool(const Request &)> addToQueue;               // an approved request
+    // the owner's phone app: a command (MainWindow::ensureRequestServer lists them) with a number
+    // and a text (a queue song's title, to check the queue did not change); an empty command
+    // gives the state {playing, paused, vol, key, ...}
+    std::function<QJsonObject(const QString &cmd, int value, const QString &text)> control;
 
     explicit SongRequestServer(QObject *parent = nullptr);
     ~SongRequestServer() override;

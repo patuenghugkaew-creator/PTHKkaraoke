@@ -180,6 +180,8 @@ QJsonObject SongRequestServer::stateFor(const QString &client, bool owner) const
     if (owner) {
         st["pending"] = pend;
         st["auto"] = autoOk;
+        if (control)
+            st["ctl"] = control(QString(), 0, QString());
     }
     return st;
 }
@@ -280,7 +282,7 @@ void SongRequestServer::api(const QString &path, const QUrlQuery &args, const QS
         const bool okE = cheerEmojiOn && e >= 0 && e < cheerEmojis().size();
         const bool okS = cheerSoundOn && snd >= 0 && snd < cheerSounds().size();
         if (!okE && !okS) {
-            done(QJsonObject{ { "ok", false }, { "msg", QString::fromUtf8("เจ้าของร้านปิดการเชียร์ไว้") } });
+            done(QJsonObject{ { "ok", false }, { "msg", QString::fromUtf8("เจ้าของปิดการเชียร์ไว้") } });
             return;
         }
         const qint64 now = clock.elapsed();
@@ -308,6 +310,11 @@ void SongRequestServer::api(const QString &path, const QUrlQuery &args, const QS
     if (owner && path == "/api/decide") {
         decide(arg("id").toInt(), arg("ok") == "1");
         done(QJsonObject{ { "ok", true } });
+        return;
+    }
+    if (owner && path == "/api/ctl") {
+        const QString cmd = arg("do");
+        done(control && !cmd.isEmpty() ? control(cmd, arg("v").toInt(), arg("t").left(200)) : QJsonObject{ { "ok", false } });
         return;
     }
     if (owner && path == "/api/auto") {

@@ -333,53 +333,15 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         playNext();
         break;
     }
-    case Qt::Key_Asterisk: {
-        ui->chMix->setMuteVoice(!ui->chMix->isMuteVoice());
-        // (the state it ended in: during idle music a press may turn the cut on either way)
-        ui->detail->setDetail(tr("เสียงร้อง "), ui->chMix->isMuteVoice() ? tr("ปิด") : tr("เปิด"));
-        {   // keep the bar button in step with the key
-            QSignalBlocker block(btnMuteVocal);
-            btnMuteVocal->setChecked(ui->chMix->isMuteVoice());
-        }
-#ifdef KM_HAVE_PROCLOOP
-        applyYtVocalCut();
-#endif
-        applyVideoVocalCut();
-        ui->detail->show();
-        detailTimer->start(3000);
-        if (this->width() < 1160 && ui->chMix->isVisible()) {
-            ui->lcdTime->hide();
-        }
+    case Qt::Key_Asterisk:
+        toggleVocalCut();
         break;
-    }
     case Qt::Key_Insert: {
         if (ui->frameSearch->isVisible()) {
             preSetTranspose(db->currentSong()->transpose() + 1);
             break;
         }
-        if (ytActive) {
-            changeYtKey(+1);
-            break;
-        }
-        if (videoActive && videoAudioTempo) {
-            changeVideoKey(+1);
-            break;
-        }
-        playingSong.setTranspose(player->transpose() + 1);
-        player->setTranspose(player->transpose() + 1);
-        int trp = player->transpose();
-        rememberPlayingKey(trp);
-        QString t;
-        if (trp > 0) t = "+" + QString::number(trp);
-        else t = QString::number(trp);
-        ui->songDetail->setDetail(&playingSong);
-        ui->songDetail->adjustSize();
-        ui->detail->setDetail(tr("คีย์เพลง "), t);
-        ui->detail->show();
-        detailTimer->start(3000);
-        if (this->width() < 1160 && ui->chMix->isVisible()) {
-            ui->lcdTime->hide();
-        }
+        stepPlayingKey(+1);
         break;
     }
     case Qt::Key_Delete: {
@@ -406,29 +368,7 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
             timer2->start(playlist_timeout);
             break;
         }
-        if (ytActive) {
-            changeYtKey(-1);
-            break;
-        }
-        if (videoActive && videoAudioTempo) {
-            changeVideoKey(-1);
-            break;
-        }
-        playingSong.setTranspose(player->transpose() - 1);
-        player->setTranspose(player->transpose() - 1);
-        int trp = player->transpose();
-        rememberPlayingKey(trp);
-        QString t;
-        if (trp > 0) t = "+" + QString::number(trp);
-        else t = QString::number(trp);
-        ui->songDetail->setDetail(&playingSong);
-        ui->songDetail->adjustSize();
-        ui->detail->setDetail(tr("คีย์เพลง "), t);
-        ui->detail->show();
-        detailTimer->start(3000);
-        if (this->width() < 1160 && ui->chMix->isVisible()) {
-            ui->lcdTime->hide();
-        }
+        stepPlayingKey(-1);
         break;
     }
     case Qt::Key_PageUp:
@@ -1054,5 +994,54 @@ void MainWindow::keyReleaseEvent(QKeyEvent *event)
 {
     if (event->modifiers() == Qt::ControlModifier) {
         this->sendDrumPads(event, false);
+    }
+}
+
+// The playing song's key one step up / down (Insert / Delete, the phone app)
+void MainWindow::stepPlayingKey(int step)
+{
+    if (ytActive) {
+        changeYtKey(step);
+        return;
+    }
+    if (videoActive && videoAudioTempo) {
+        changeVideoKey(step);
+        return;
+    }
+    playingSong.setTranspose(player->transpose() + step);
+    player->setTranspose(player->transpose() + step);
+    int trp = player->transpose();
+    rememberPlayingKey(trp);
+    QString t;
+    if (trp > 0) t = "+" + QString::number(trp);
+    else t = QString::number(trp);
+    ui->songDetail->setDetail(&playingSong);
+    ui->songDetail->adjustSize();
+    ui->detail->setDetail(tr("คีย์เพลง "), t);
+    ui->detail->show();
+    detailTimer->start(3000);
+    if (this->width() < 1160 && ui->chMix->isVisible()) {
+        ui->lcdTime->hide();
+    }
+}
+
+// Vocal on / off (the * key, the phone app)
+void MainWindow::toggleVocalCut()
+{
+    ui->chMix->setMuteVoice(!ui->chMix->isMuteVoice());
+    // (the state it ended in: during idle music a press may turn the cut on either way)
+    ui->detail->setDetail(tr("เสียงร้อง "), ui->chMix->isMuteVoice() ? tr("ปิด") : tr("เปิด"));
+    {   // keep the bar button in step with the key
+        QSignalBlocker block(btnMuteVocal);
+        btnMuteVocal->setChecked(ui->chMix->isMuteVoice());
+    }
+#ifdef KM_HAVE_PROCLOOP
+    applyYtVocalCut();
+#endif
+    applyVideoVocalCut();
+    ui->detail->show();
+    detailTimer->start(3000);
+    if (this->width() < 1160 && ui->chMix->isVisible()) {
+        ui->lcdTime->hide();
     }
 }

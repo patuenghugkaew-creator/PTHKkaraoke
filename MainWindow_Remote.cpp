@@ -52,6 +52,142 @@ void MainWindow::ensureRequestServer()
     };
     connect(reqServer, &SongRequestServer::requestsChanged, this, &MainWindow::updateRequestToast);
 
+    // The owner's phone app: the program's main controls, the same functions as the keys and the
+    // bar buttons. Commands: play pause stop prev next restart end | vol mute | key tempo vocal drum
+    // songvol (value = +1 / -1) | pad (value = 0..8) bank padstop pads | qup qdown qdel qplay (value =
+    // the place in the queue after the playing song, text = its title) | screen (the screen remote).
+    reqServer->control = [this](const QString &cmd, int value, const QString &text) {
+        auto paused = [this]() {
+            if (mp3Stream)
+                return !mp3Timer->isActive();
+            if (videoActive)
+                return videoPlayer->state() == QMediaPlayer::PausedState;
+#ifdef PTHK_WEBENGINE
+            if (ytActive)
+                return ytPlayer->isPaused();
+#endif
+            return player->isPlayerPaused();
+        };
+        auto fail = [](const char *msg) { return QJsonObject{ { "ok", false }, { "msg", QString::fromUtf8(msg) } }; };
+        const bool midiSong = !videoActive && !ytActive && !mp3Stream && !player->isPlayerStopped();
+        const int dir = value > 0 ? 1 : -1;
+        QJsonObject r{ { "ok", true } };
+        // the same things the shop lock keeps from the keyboard
+        static const QStringList locked{ "play", "pause", "stop", "prev", "next", "restart", "end", "vol", "mute",
+                                         "qup", "qdown", "qdel", "qplay", "screen" };
+        if (locked.contains(cmd) && isShopStrictLocked())
+            return fail("โปรแกรมล็อกอยู่ ปลดล็อกที่เครื่องก่อน");
+        if (cmd.startsWith('q')) {                  // a song in the queue, checked by its title
+            const int i = playingIndex + 1 + value;
+            if (value < 0 || i < 0 || i >= playlist.size() || playlist[i]->name() != text)
+                return fail("คิวเพิ่งเปลี่ยน ลองอีกครั้ง");
+            if (cmd == "qup" && i - 1 > playingIndex) {
+                swapInPlaylist(i, i - 1);
+            } else if (cmd == "qdown" && i + 1 < playlist.size()) {
+                swapInPlaylist(i, i + 1);
+            } else if (cmd == "qdel") {
+                const QString gone = playlist[i]->name();
+                removeFromPlaylist(i);
+                if (i < playingIndex)
+                    playingIndex--;
+                ui->detail->setDetail(tr("เอาออกจากคิว "), gone);
+                ui->detail->show();
+                detailTimer->start(3000);
+            } else if (cmd == "qplay") {
+                play(i);
+            }
+        } else if (cmd == "play") {
+            on_btnPlay_clicked();
+        } else if (cmd == "pause") {
+            if (!isSongPlaying())
+                return fail("ยังไม่มีเพลงเล่นอยู่");
+            if (paused())
+                on_btnPlay_clicked();               // goes on from where it stopped
+            else
+                pause();
+        } else if (cmd == "stop") {
+            stop();
+        } else if (cmd == "prev") {
+            playPrevious();
+        } else if (cmd == "next") {
+            playNext();
+        } else if (cmd == "restart") {
+            if (playingSong.id() != "")
+                play(-1);
+        } else if (cmd == "end") {
+            endSongSmoothly();
+        } else if (cmd == "vol") {
+            QSlider *s = ui->sliderVolume;
+            const int step = (std::max)(1, (s->maximum() - s->minimum()) / 20);
+            s->setValue(qBound(s->minimum(), s->value() + qBound(-5, value, 5) * step, s->maximum()));
+        } else if (cmd == "mute") {
+            on_btnVolumeMute_clicked();
+        } else if (cmd == "key") {
+            if (!isSongPlaying())
+                return fail("ยังไม่มีเพลงเล่นอยู่");
+            stepPlayingKey(dir);
+        } else if (cmd == "tempo") {
+            if (!midiSong)
+                return fail("เปลี่ยนความเร็วได้เฉพาะเพลง MIDI");
+            addBpmSpeed(dir);
+        } else if (cmd == "vocal") {
+            toggleVocalCut();
+        } else if (cmd == "drum") {
+            toggleDrumHold();
+        } else if (cmd == "songvol") {
+            if (!isSongPlaying())
+                return fail("ยังไม่มีเพลงเล่นอยู่");
+            changeSongLevel(dir);
+        } else if (cmd == "pad") {
+            if (value < 0 || value >= SoundPads::Count)
+                return fail("ไม่มีแป้นนี้");
+            triggerSoundPad(value);
+        } else if (cmd == "bank") {
+            nextSoundBank();
+        } else if (cmd == "padstop") {
+            stopAllSoundPads();
+        } else if (cmd == "pads") {
+            ensureSoundPads();                      // (first time: finds the sound banks on the disks)
+        } else if (cmd == "screen") {
+            if (!remoteServer)
+                remoteServer = new RemoteServer(synthMix, this, this);
+            if (!remoteServer->isRunning() && !remoteServer->start(RemoteServer::localAddresses().value(0)))
+                return fail("เปิดจอรีโมตไม่ได้ (พอร์ต 8765-8774 ถูกใช้อยู่)");
+            // every address of this computer (a phone on the home Wi-Fi, another on the PC's hotspot):
+            // the app opens the first one it reaches
+            QJsonArray urls;
+            for (const QString &ip : RemoteServer::localAddresses()) {
+                QUrl u(remoteServer->url());
+                u.setHost(ip);
+                urls.append(u.toString());
+            }
+            r["screen"] = urls;
+        } else if (!cmd.isEmpty()) {
+            return fail("โปรแกรมรุ่นนี้ยังไม่มีคำสั่งนี้");
+        }
+        const QSlider *s = ui->sliderVolume;
+        r["playing"] = isSongPlaying();
+        r["paused"] = isSongPlaying() && paused();
+        r["vol"] = s->value() - s->minimum();
+        r["volMax"] = s->maximum() - s->minimum();
+        r["muted"] = !s->isEnabled();
+        r["key"] = playingSong.transpose();
+        r["midi"] = midiSong;
+        r["bpm"] = midiSong ? player->currentBpm() : 0;
+        r["tempo"] = midiSong ? player->bpmSpeed() : 0;
+        r["vocalOff"] = ui->chMix->isMuteVoice();
+        r["drumHold"] = midiSong && player->isDrumHoldOn();
+        r["songDb"] = levelOffsetDb;
+        if (soundPads) {
+            QJsonArray pads;
+            for (int i = 0; i < SoundPads::Count; i++)
+                pads.append(soundPads->label(i));
+            r["pads"] = pads;
+            r["bank"] = soundPads->bankName(soundPads->currentBank());
+        }
+        return r;
+    };
+
     reqServer->cheerEmojiOn = settings->value("Cheer/Emoji", true).toBool();
     reqServer->cheerSoundOn = settings->value("Cheer/Sound", true).toBool();
     reqServer->cheerSwitched = [this]() {
