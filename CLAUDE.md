@@ -135,5 +135,4 @@ Location:
 - Shortcuts with digits / letters: read the key from `event->nativeVirtualKey()`, not `event->key()`. With the Thai keyboard layout the 1 key gives "ๅ", so `Qt::Key_1` never comes.
 - Qt 5.15's SQLite returns too many rows for `LIMIT n OFFSET m` on the `UNION ALL` search queries. Use `LIMIT` alone and skip / count rows in C++ (see `SongDatabase::resultWindow`).
 - New small dialogs and widgets are header-only classes without `Q_OBJECT` (lambdas and `std::function` callbacks), like `MasteringDialog.h`.
-- Never ship third-party audio (eXtreme / SIBSIB sound files, their soundfonts) in deploy or the installer.
 - When suggesting a fix, name the file and function and keep the change small. Only one person or assistant should edit a file at a time.
