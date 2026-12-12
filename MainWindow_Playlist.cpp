@@ -65,6 +65,65 @@ void MainWindow::applyMedleyToPlayingSong()
 // A set = the queue saved under a name (<name>.bmpl, same format as a saved playlist, with each
 // song's own start / end bars) + its medley tempo and bridge (<name>.ini), in Config/MedleySets.
 
+// Reads a library song's files once, so play() finds them in the disk cache (not on a network share).
+static void warmSongFile(const QString &type, const QString &root, const QString &path)
+{
+    auto warm = [](const QString &p) {
+        if (p.isEmpty() || QDir::fromNativeSeparators(p).startsWith("//")) return false;
+        QFile f(p);
+        if (!f.open(QIODevice::ReadOnly)) return false;
+        f.read(2 * 1024 * 1024);
+        return true;
+    };
+    if (type == "NCN") {
+        if (warm(root + path)) {
+            warm(SongDatabase::getCurFilePath(root + path));
+            warm(SongDatabase::getLyrFilePath(root + path));
+        }
+    } else if (type == "KAR" || type == "HNK") {
+        warm(root + path);
+    } else if (!warm(path) && !root.isEmpty() && !warm(root + path)) {
+        warm(root + "/" + path);
+    }
+}
+
+// A song start read its files on the UI thread: cold on a USB hard disk that took 0.1 s, up to
+// ~1 s while the AI or a download used the same disk (2026-12-12). The next songs are read ahead
+// here, one file at a time on one thread.
+void MainWindow::warmSongs(const QVector<Song> &songs)
+{
+    struct Job { QString type, root, path; };
+    QVector<Job> jobs;
+    for (Song s : songs) {      // (Song's getters are not const)
+        const QString type = s.songType();
+        QString root;
+        if (type == "NCN") root = db->ncnPath();
+        else if (type == "KAR") root = db->karPath();
+        else if (type == "SIB") root = db->sibPath();
+        else if (type == "EMK" || type == "HNK") root = db->hnkPath();
+        else if (type == "VIDEO") root = db->videoPath();
+        else if (type == "MP3") root = db->mp3Path();
+        else continue;
+        if (!s.path().isEmpty())
+            jobs << Job{type, root, s.path()};
+    }
+    if (jobs.isEmpty())
+        return;
+    static QThreadPool pool;
+    pool.setMaxThreadCount(1);
+    pool.start([jobs]() {
+        for (const Job &j : jobs)
+            warmSongFile(j.type, j.root, j.path);
+    });
+}
+
+void MainWindow::warmNextQueued()
+{
+    const int next = remove_playlist ? 0 : playingIndex + 1;
+    if (next >= 0 && next < playlist.size())
+        warmSongs({ *playlist[next] });
+}
+
 static QString medleySetDir()
 {
     const QString d = Config::CONFIG_DIR_PATH + "/MedleySets";
@@ -616,6 +675,7 @@ void MainWindow::addToPlaylist(Song *song)
     }
     playlist.append(songToAdd);
     ui->playlistWidget->addSong(songToAdd);
+    warmNextQueued();
 
     // If background idle music is playing, smoothly fade it out and start the customer's queued song!
     if (idlePlaying && auto_playnext && !idleSwitching) {
@@ -793,25 +853,7 @@ void MainWindow::setFrameSearch(Song *s)
             static QThreadPool pool;
             pool.setMaxThreadCount(1);
             pool.clear();
-            pool.start([root, path, type]() {
-                auto warm = [](const QString &p) {
-                    if (p.isEmpty() || QDir::fromNativeSeparators(p).startsWith("//")) return false;
-                    QFile f(p);
-                    if (!f.open(QIODevice::ReadOnly)) return false;
-                    f.read(2 * 1024 * 1024);
-                    return true;
-                };
-                if (type == "NCN") {
-                    if (warm(root + path)) {
-                        warm(SongDatabase::getCurFilePath(root + path));
-                        warm(SongDatabase::getLyrFilePath(root + path));
-                    }
-                } else if (type == "KAR" || type == "HNK") {
-                    warm(root + path);
-                } else if (!warm(path) && !root.isEmpty() && !warm(root + path)) {
-                    warm(root + "/" + path);
-                }
-            });
+            pool.start([root, path, type]() { warmSongFile(type, root, path); });
         });
     }
     if (searchChips)

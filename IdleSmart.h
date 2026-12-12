@@ -276,6 +276,15 @@ public:
     }
 
     int readyCount() const { return ready.size(); }
+    // the library songs among the next picks (MainWindow reads their files ahead)
+    QVector<Song> nextLocalSongs(int n) const
+    {
+        QVector<Song> out;
+        for (int i = 0; i < ready.size() && i < n; ++i)
+            if (ready.at(i).local)
+                out << ready.at(i).song;
+        return out;
+    }
     QStringList recentIdleArtists;      // normalized singers of the last 3 idle songs
 
     // A song's title without what tells copies apart: "จักรยานสีแดง ( A )", "จักรยานสีแดง (Loso Special)"

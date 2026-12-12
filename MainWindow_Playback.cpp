@@ -990,6 +990,11 @@ void MainWindow::startNextIdleSong()
     idlePlaying = true;
     idleSwitching = false;
     play(-2);
+    // the library songs among the next idle picks: their files read ahead while this one plays
+    QTimer::singleShot(5000, this, [this]() {
+        if (idleSmart && idlePlaying)
+            warmSongs(idleSmart->nextLocalSongs(6));
+    });
     const QString head = idleContextTag.isEmpty() ? tr("♪ เพลงคลออัตโนมัติ")
                                                   : tr("♪ เพลงคลอ (%1)").arg(idleContextTag);
     ui->detail->setDetail(head,

@@ -1598,7 +1598,11 @@ void MainWindow::play(int index, int position)
         return;
     }
 
+    // where a song start spends its time (ui-timing.log, MIDI songs)
+    QElapsedTimer startClock;
+    startClock.start();
     stop();
+    const qint64 tStop = startClock.elapsed();
     idlePlaying = (index == -2) ? true : (index == -1 ? wasIdle : false);
     idleSwitching = false;
 
@@ -1691,14 +1695,22 @@ void MainWindow::play(int index, int position)
     }
     // index == -2 (idle music): playingIndex stays where the queue was, so the next song added
     // (or "next") goes on after the songs already sung, not back to the first one.
+    const qint64 tBeforeLevel = startClock.elapsed();
     startSongLevel();
+    const qint64 tLevel = startClock.elapsed();
+    // the queue's next song: its files read ahead while this one plays
+    QTimer::singleShot(3000, this, [this]() { warmNextQueued(); });
+    qint64 tRead = -1, tParse = -1;      // reading the song file, making the player's song from it
 
 
     // NCN File
     if (playingSong.songType() == "NCN")
     {
         QString p = db->ncnPath() + playingSong.path();
-        if (!player->load(p, true)) {
+        tRead = startClock.elapsed() - tLevel;
+        const bool loaded = player->load(p, true);
+        tParse = startClock.elapsed() - tLevel - tRead;
+        if (!loaded) {
             songUnplayable(tr("ไม่มีไฟล์ ") + p +
                                  tr("\nหรือไฟล์อาจเสียหายไม่สามารถอ่านได้"));
             return;
@@ -1749,7 +1761,10 @@ void MainWindow::play(int index, int position)
 
         QBuffer mid;
         mid.setData(emk.midData);
-        if (mid.size() < 14 || !player->load(mid, true)) {
+        tRead = startClock.elapsed() - tLevel;
+        const bool loaded = mid.size() >= 14 && player->load(mid, true);
+        tParse = startClock.elapsed() - tLevel - tRead;
+        if (!loaded) {
             songUnplayable(tr("ไฟล์อาจเสียหายไม่สามารถอ่านได้"));
             return;
         }
@@ -1814,7 +1829,10 @@ void MainWindow::play(int index, int position)
 
         QBuffer mid;
         mid.setData(sib.midData);
-        if (mid.size() < 14 || !player->load(mid, true)) {
+        tRead = startClock.elapsed() - tLevel;
+        const bool loaded = mid.size() >= 14 && player->load(mid, true);
+        tParse = startClock.elapsed() - tLevel - tRead;
+        if (!loaded) {
             songUnplayable(tr("ไฟล์อาจเสียหายไม่สามารถอ่านได้"));
             return;
         }
@@ -1836,7 +1854,10 @@ void MainWindow::play(int index, int position)
 
         QBuffer mid;
         mid.setData(HNKFile::midData(p));
-        if (mid.size() < 14 || !player->load(mid, true)) {
+        tRead = startClock.elapsed() - tLevel;
+        const bool loaded = mid.size() >= 14 && player->load(mid, true);
+        tParse = startClock.elapsed() - tLevel - tRead;
+        if (!loaded) {
             songUnplayable(tr("ไฟล์อาจเสียหายไม่สามารถอ่านได้"));
             return;
         }
@@ -1854,7 +1875,10 @@ void MainWindow::play(int index, int position)
             return;
         }
 
-        if (!player->load(p, false)) {
+        tRead = startClock.elapsed() - tLevel;
+        const bool loaded = player->load(p, false);
+        tParse = startClock.elapsed() - tLevel - tRead;
+        if (!loaded) {
             songUnplayable(tr("ไฟล์อาจเสียหายไม่สามารถอ่านได้"));
             return;
         }
@@ -1892,6 +1916,7 @@ void MainWindow::play(int index, int position)
     {
         return;
     }
+    const qint64 tLoad = startClock.elapsed();
 
     if (secondLyr != nullptr)
         secondLyr->setLyrics(lyrWidget->lyrData(), lyrWidget->curData());
@@ -1951,7 +1976,9 @@ void MainWindow::play(int index, int position)
             secondLyr->setSeekPositionCursor(player->positionTick());
     }
 
+    const qint64 tScreen = startClock.elapsed();
     player->play();
+    const qint64 tPlay = startClock.elapsed();
     if (!idlePlaying) {
         db->addHistory(&playingSong);
         resetScore();
@@ -1971,6 +1998,11 @@ void MainWindow::play(int index, int position)
     if (songInMedley() && (nextMedleyIdx >= 0 && nextMedleyIdx < playlist.size())) {
         loadNextMedley(playlist[nextMedleyIdx]);
     }
+    uiLog(QString("MIDI start %1 ms: stop %2, level %3, file %4 (read %5, player %6), screen %7, play %8, after %9 (%10 %11)")
+          .arg(startClock.elapsed()).arg(tStop).arg(tLevel - tBeforeLevel).arg(tLoad - tLevel)
+          .arg(tRead).arg(tParse)
+          .arg(tScreen - tLoad).arg(tPlay - tScreen).arg(startClock.elapsed() - tPlay)
+          .arg(playingSong.songType(), playingSong.path()));
 }
 
 // "Add songs": video / MP3 (+ .lrc) / KAR / MID files go straight into the song database, without

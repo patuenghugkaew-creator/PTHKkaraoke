@@ -363,6 +363,8 @@ private slots:
 
     void showCurrentTime();
     void setFrameSearch(Song* s);
+    void warmSongs(const QVector<Song> &songs);    // read songs' files ahead into the disk cache
+    void warmNextQueued();                          // ... the queue's next song
 
     void showContextMenu(const QPoint &pos);
     void showSettingsDialog();

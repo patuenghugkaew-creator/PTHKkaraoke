@@ -9,6 +9,26 @@
 #include "Midi/HNKFile.h"
 #include "Config.h"
 #include "Utils.h"
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+// the song database on a network share (a mapped drive or \\server\share)
+static bool onNetworkShare(const QString &file)
+{
+    const QString p = QDir::toNativeSeparators(QFileInfo(file).absoluteFilePath());
+    if (p.startsWith("\\\\"))
+        return true;
+#ifdef _WIN32
+    const QString root = p.left(3);             // "E:\\"
+    return GetDriveTypeW(reinterpret_cast<LPCWSTR>(root.utf16())) == DRIVE_REMOTE;
+#else
+    return false;
+#endif
+}
 
 #include <QDateTime>
 #include <QDir>
@@ -50,6 +70,16 @@ SongDatabase::SongDatabase()
     db.setDatabaseName(Config::DATABASE_FILE_PATH);
 
     if (db.open()) {
+        // Each write (a song's remembered loudness / key) waited for the disk: ~150 ms a commit on a
+        // USB hard disk, two at a song change (2026-12-12). WAL with NORMAL: a commit only appends to
+        // the -wal file (0.1 ms); a crash or a pulled drive keeps the database whole (its last
+        // changes may be lost). Not on a network share: WAL needs memory shared through the -shm file.
+        if (!onNetworkShare(Config::DATABASE_FILE_PATH)) {
+            QSqlQuery wal(db);
+            wal.exec("PRAGMA journal_mode=WAL");
+            wal.exec("PRAGMA synchronous=NORMAL");
+            wal.exec("PRAGMA journal_size_limit=67108864");    // a library scan leaves no huge -wal file
+        }
 
         if (hasDb == false) {
             QString sql =

@@ -108,14 +108,52 @@ inline bool timingLogsOn()
     return on == 1;
 }
 
-// ui-timing.log next to the exe: UI stalls and search times (diagnostics)
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+
+// ui-timing.log next to the exe: UI stalls and search times (diagnostics).
+// Written by its own thread into a file kept open: opening and closing the file for each line on
+// the UI thread stalled the screen on a USB hard disk (a close waited ~1 s, 2026-12-12).
 inline void uiLog(const QString &line)
 {
     if (!timingLogsOn())
         return;
-    QFile f(QCoreApplication::applicationDirPath() + "/ui-timing.log");
-    if (f.open(QIODevice::Append | QIODevice::Text))
-        f.write((QTime::currentTime().toString("hh:mm:ss.zzz ") + line + QChar(10)).toUtf8());
+    struct Writer {
+        std::mutex mu;
+        std::condition_variable cv;
+        QByteArray pending;
+        const QString path = QCoreApplication::applicationDirPath() + "/ui-timing.log";
+        void run()
+        {
+            QFile f(path);
+            f.open(QIODevice::Append | QIODevice::Text);
+            for (;;) {
+                QByteArray chunk;
+                {
+                    std::unique_lock<std::mutex> lock(mu);
+                    cv.wait(lock, [this]() { return !pending.isEmpty(); });
+                    chunk.swap(pending);
+                }
+                if (f.isOpen()) {
+                    f.write(chunk);
+                    f.flush();
+                }
+            }
+        }
+    };
+    // never freed: the thread lives until the program ends
+    static Writer *w = []() {
+        Writer *n = new Writer;
+        std::thread([n]() { n->run(); }).detach();
+        return n;
+    }();
+    const QByteArray text = (QTime::currentTime().toString("hh:mm:ss.zzz ") + line + QChar(10)).toUtf8();
+    {
+        std::lock_guard<std::mutex> lock(w->mu);
+        w->pending += text;
+    }
+    w->cv.notify_one();
 }
 
 #include "Midi/AiStems.h"
