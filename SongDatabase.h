@@ -105,6 +105,7 @@ public:
     // Approximate search (SongFuzzy.h) when the exact search found nothing: typos, missing
     // tone marks / spaces, sound-alike letters. Next / previous then step through its results.
     void startFuzzyIndex();
+    void fillCache();               // the song table + indexes into SQLite's memory (see .cpp)
     Song *searchFuzzy(const QString &s);
     bool isFuzzyResult() const { return fuzzyMode && !listMode; }
     // a list of songs found elsewhere (lyrics, tempo): the one at `pos` is shown, Up / Down go

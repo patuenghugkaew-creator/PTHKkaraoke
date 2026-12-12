@@ -108,6 +108,11 @@ void initMasterDsp(int channels, int sampleRate)
     g_chain.prepare(channels, sampleRate);
 }
 
+void processAudioLimiter(float *samples, size_t frames, float outGain)
+{
+    g_chain.process(samples, frames, outGain, true);
+}
+
 void processMasterDsp(float *samples, size_t frames, float outGain)
 {
     g_chain.process(samples, frames, outGain);

@@ -268,7 +268,7 @@ public:
     }
 
     // interleaved float samples, `frames` frames of `chans` channels. outGain = the gain the mixer applies after this DSP.
-    void process(float *x, size_t frames, float outGain)
+    void process(float *x, size_t frames, float outGain, bool limiterOnly = false)
     {
         if (dirty.load(std::memory_order_acquire) && pm.try_lock()) {
             const Params np = pending;
@@ -277,9 +277,9 @@ public:
             applyParams(np);
         }
 
-        const bool doMaster = P.masterOn && chans >= 2;
-        const bool doLoud = (P.autoOn || P.meter) && chans >= 2;
-        const bool doLim = P.limOn;
+        const bool doMaster = !limiterOnly && P.masterOn && chans >= 2;
+        const bool doLoud = !limiterOnly && (P.autoOn || P.meter) && chans >= 2;
+        const bool doLim = limiterOnly || P.limOn;
         if (!doMaster && !doLoud && !doLim && autoLin == 1.0)
             return;
 
@@ -291,7 +291,7 @@ public:
         if (!doLim)
             limPrimed = false;
 
-        const bool autoActive = P.autoOn;
+        const bool autoActive = !limiterOnly && P.autoOn;
         float blockGr = 1.0f, blockPeak = 0.0f;
 
         for (size_t f = 0; f < frames; f++) {
@@ -307,7 +307,7 @@ public:
                     endSubBlock();
             }
 
-            if (autoActive || autoLin != 1.0) {
+            if (!limiterOnly && (autoActive || autoLin != 1.0)) {
                 autoLin += (autoTarget - autoLin) * autoSmooth;
                 const float g = float(autoLin);
                 for (int c = 0; c < chans; c++)

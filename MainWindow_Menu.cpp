@@ -656,6 +656,8 @@ void MainWindow::showContextMenuAt(const QPoint &globalPos)
             QAction *clear = m->addAction(tr("เสียงใส (เพลง YouTube / วิดีโอ / MP3)"));
             clear->setCheckable(true);
             clear->setChecked(audioMeter->isClear());
+            clear->setEnabled(audioSoundMode == 2);
+            if (audioSoundMode != 2) clear->setText(tr("เสียงใส (ใช้ได้ในโหมดปรับเอง)"));
             clear->setToolTip(tr("เติมเสียงแหลมที่ไฟล์คุณภาพต่ำตัดหายไป เพิ่มความใส ลดเสียงอู้ ไม่มีผลกับเพลง MIDI"));
             connect(clear, &QAction::triggered, this, [this](bool v) {
                 audioMeter->setClear(v);
@@ -663,7 +665,7 @@ void MainWindow::showContextMenuAt(const QPoint &globalPos)
             });
         }
         {   // same loudness for every song (MIDI / MP3 / video / YouTube); Alt + Up / Down per song
-            QMenu *lv = m->addMenu(tr("ความดังทุกเพลงเท่ากัน"));
+            QMenu *lv = m->addMenu(tr("ปรับความดัง MIDI และเพลงโหมดปรับเอง"));
             QAction *on = lv->addAction(tr("เปิดใช้ (Alt + ↑ / ↓ ปรับเฉพาะเพลงที่เล่นอยู่)"));
             on->setCheckable(true);
             on->setChecked(songLevelOn);

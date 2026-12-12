@@ -10,6 +10,7 @@
 #include <QRecursiveMutex>
 #include <atomic>
 #include <future>
+#include <functional>
 #include <vector>
 
 #include <bass.h>
@@ -120,6 +121,12 @@ public:
     void setSoundfontVolume(int sfIndex, float sfvl);
     bool isLoadAllSoundfont() { return sfLoadAll; }
     void setLoadAllSoundfont(bool loadAll);
+    // One reader for big files, in the order queued (soundfont "load all", the song databases at
+    // start-up): a hard disk, a USB one most of all, reads one file at a time fastest.
+    static std::future<void> diskQueue(std::function<void()> work);
+    // Reads a file through once in the disk queue, so Windows keeps it in memory (the song database
+    // on a portable USB disk: each query on the screen's thread waited for the disk, up to 45 s).
+    static void warmFile(const QString &file, std::function<void(qint64 ms)> done = nullptr);
 
     // std::vector<int> size 129
     //      1-128 all intrument
@@ -182,6 +189,7 @@ public:
     // "Clear sound": a gentle EQ on the main output before the limiter (0 off, 1 light, 2 strong):
     // high-pass 35 Hz, -2.5 dB at 300 Hz (mud), +1.5 dB at 3.2 kHz (presence), +3 dB shelf from 9 kHz (air)
     void setClearSound(int mode);
+    void setAudioSongFx(bool audio);
     int clearSound() const { return clearMode; }
     bool isReverbStrong() const { return reverbStrong; }
     void setReverb(InstrumentType t, int level);   // 0 = dry, 100 = very wet
@@ -385,6 +393,7 @@ private:
     HDSP masterDspHandle = 0;
     static void CALLBACK masterDspCallback(HDSP handle, DWORD channel, void *buffer, DWORD length, void *user);
     HDSP songLevelHandle = 0;       // SongLevel: one steady gain per song (see Midi/SongLevel.h)
+    std::atomic<bool> audioSongFx{false};
     int clearMode = 1;
     QVector<DWORD> clearFx;         // HFX of the clear-sound EQ on mixers[0]
     void applyClearSound();

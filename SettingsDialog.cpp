@@ -605,7 +605,30 @@ void SettingsDialog::initDeviceTab()
             synth->setSincInterpolation(PerfMode::sinc(settings->value("SynthSinc", true).toBool()));
             showPerf();
         });
-        g->addWidget(note, 8, 0, 1, 2);
+        auto *sound = new QComboBox(box);
+        sound->addItems({tr("ต้นฉบับ (Original)"), tr("ต้นฉบับ + ปรับความดัง (Normalize)"), tr("ปรับเอง (Custom)")});
+        sound->setCurrentIndex(mainWin->audioSoundMode);
+        g->addWidget(new QLabel(tr("YouTube / วิดีโอ / MP3"), box), 8, 0);
+        g->addWidget(sound, 8, 1);
+        auto *target = new QComboBox(box);
+        for (int db : {-18, -14, -12, -10}) target->addItem(QString("%1 LUFS").arg(db), db);
+        target->setCurrentIndex(target->findData(int(mainWin->audioTarget)));
+        target->setEnabled(sound->currentIndex() == 1);
+        g->addWidget(new QLabel(tr("ความดังเมื่อเลือก Normalize"), box), 9, 0);
+        g->addWidget(target, 9, 1);
+        connect(sound, QOverload<int>::of(&QComboBox::activated), this, [this,target](int mode) {
+            mainWin->setAudioSoundMode(mode);
+            target->setEnabled(mode == 1);
+        });
+        connect(target, QOverload<int>::of(&QComboBox::activated), this, [this,target](int i) {
+            mainWin->audioTarget = target->itemData(i).toDouble();
+            settings->setValue("AudioTargetLUFS", mainWin->audioTarget);
+            mainWin->setAudioSoundMode(mainWin->audioSoundMode);
+        });
+        auto *hint = new QLabel(tr("เฉพาะโหมดปรับเองใช้ EQ เพลงและเสียงใส เอฟเฟกต์มาสเตอร์ใช้กับ MIDI เท่านั้น ทุกโหมดกันเสียงพีค"), box);
+        hint->setWordWrap(true);
+        g->addWidget(hint, 10, 0, 1, 2);
+        g->addWidget(note, 11, 0, 1, 2);
         g->setColumnStretch(1, 1);
         vl->insertWidget(vl->indexOf(ui->groupBox_12) + 1, box);
         ui->groupBox_12->setVisible(false);   // "Midi Synthesizer" box (32-bit float, effects, latency) is not shown any more; the latency lives in the audio device panel

@@ -143,6 +143,8 @@ HEADERS  += Widgets/PanKnob.h \
     Dialogs/MultiSoundfontDialog.h     Dialogs/MidiMapperDialog.h \
     SongFormats.h \
     IdleSmart.h \
+    SettingsBatch.h \
+    UsbDiskAwake.h \
     Widgets/TickerBar.h \
     Widgets/CheerOverlay.h \
     Widgets/SearchPanel.h \

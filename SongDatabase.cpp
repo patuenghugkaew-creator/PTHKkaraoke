@@ -1427,6 +1427,28 @@ void SongDatabase::startFuzzyIndex()
     fuzzy->build(db.databaseName());
 }
 
+// The song table and its indexes into SQLite's own page cache: the program's memory, which the
+// working-set minimum keeps in RAM (MainWindow "keep in RAM"). Windows' file cache lost them
+// while the soundfonts loaded, and a search with no exact match read the table from a USB hard
+// disk on the screen's thread: 26 s (2026-12-12). Takes ~1 s at start-up (file in Windows' cache).
+void SongDatabase::fillCache()
+{
+    const qint64 kb = QFileInfo(db.databaseName()).size() / 1024;
+    const qint64 want = qBound<qint64>(8192, kb + kb / 4, 512 * 1024);
+    QSqlQuery q(db);
+    q.exec(QString("PRAGMA cache_size = -%1").arg(want));
+    // (path comes after the long lyrics column: left out, its overflow pages are not needed)
+    for (const char *sql : { "SELECT count(*) FROM songs WHERE (id || name || artist || songtype) LIKE '%\x01%'",
+                             "SELECT count(*) FROM songs INDEXED BY id_idx WHERE id > ''",
+                             "SELECT count(*) FROM songs INDEXED BY name_idx WHERE name > ''",
+                             "SELECT count(*) FROM songs INDEXED BY artist_idx WHERE artist > ''",
+                             "SELECT count(*) FROM songs INDEXED BY compound_idx WHERE id > ''",
+                             "SELECT count(*) FROM songs INDEXED BY type_path_idx WHERE songtype > ''" }) {
+        if (q.exec(QString::fromLatin1(sql)))
+            q.next();
+    }
+    q.finish();
+}
 bool SongDatabase::loadRow(qint64 rowid)
 {
     QSqlQuery q(db);

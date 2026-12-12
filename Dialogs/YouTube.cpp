@@ -1718,15 +1718,18 @@ void YouTubePlayer::playVideo(const QString &videoId, int volume)
         .arg(videoId).arg(clampedVol).arg(kPlayerOrigin).arg(vq).arg(showCc ? "true" : "false").arg(showCc ? "1" : "0");
     setHtml(html, QUrl(QString(kPlayerOrigin) + "/"));
     pageReady = true;
+    playerUp = false;
     pollTimer.start();
 }
 
 void YouTubePlayer::poll()
 {
     page()->runJavaScript("typeof pthkState=='function'?pthkState():''", [this](const QVariant &v) {
+        const QJsonObject o = QJsonDocument::fromJson(v.toString().toUtf8()).object();
+        if (!o.isEmpty() && o.value("s").toInt() != -2)
+            playerUp = true;
         if (!active)
             return;
-        const QJsonObject o = QJsonDocument::fromJson(v.toString().toUtf8()).object();
         const int err = o.value("e").toInt();
         if (err != 0) {
             active = false;
@@ -1845,9 +1848,27 @@ void YouTubePlayer::stopVideo()
     paused = false;
     started = false;
     pollTimer.stop();
+    if (pageReady && !playerUp) {
+        // Still loading: "stop" would find no player yet, and once loaded the clip played by itself
+        // (autoplay) - at its full level, unseen by the program: idle music went on under the next
+        // song and the stop button could not stop it (2026-12-12).
+        silence();
+        return;
+    }
     if (pageReady) {
         page()->runJavaScript("if (window.P && typeof window.P.stopVideo === 'function') P.stopVideo();");
     }
+}
+
+void YouTubePlayer::silence()
+{
+    active = false;
+    paused = false;
+    started = false;
+    pollTimer.stop();
+    setHtml(QStringLiteral("<html><body style='background:#000'></body></html>"));
+    pageReady = false;
+    playerUp = false;
 }
 #endif
 

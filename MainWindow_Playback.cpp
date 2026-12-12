@@ -198,6 +198,7 @@ static bool readLrc(const QString &file, QString *lyr, QVector<long> *curs)
 
 void MainWindow::playVideo(const QString &path, bool isVideo)
 {
+    ytSwapCancel();             // a copy opened in the background for a switch: not any more
     videoActive = true;
     mediaIsAudio = !isVideo;
     updateAiStemsBackground();
@@ -464,6 +465,7 @@ void MainWindow::resume()
 
 void MainWindow::stop()
 {
+    ytSwapCancel();
     ytFetchOnline = false;      // (a copy still downloading goes on: it plays from disk next time)
     if (!ytCopyPending.isEmpty() && aiStems)
         aiStems->clearFocus();  // the AI does not go on with that copy while the next song plays
@@ -472,6 +474,8 @@ void MainWindow::stop()
     ytPrepFile.clear();
     updateAiStemsBackground();  // other AI work may go on again
     finishSongLevel();          // a first measurement is remembered; no song-level gain while stopped
+    audioSongLevel = false;
+    player->midiSynthesizer()->setAudioSongFx(false);
     SongLevel::get().setGainDb(0.0, 300);
     if (!endingSong) {          // the fade-out that ends a song calls stop() itself
         fadeTimer->stop();
@@ -1126,6 +1130,13 @@ void MainWindow::closeEvent(QCloseEvent *event)
     if (resBtn != QMessageBox::Yes) {
         event->ignore();
     } else {
+        // Quiet at once: closing takes seconds (more from a USB disk), and the idle song played on
+        // all that time (2026-12-12)
+#ifdef PTHK_WEBENGINE
+        if (ytPlayer)
+            ytPlayer->silence();
+#endif
+        BASS_Pause();
         synthMix->close();      // saves the mixer settings
         if (secondLyr != nullptr) {
             secondMonitor->setClosingByPlayer();

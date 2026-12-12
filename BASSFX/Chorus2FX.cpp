@@ -1,4 +1,18 @@
 #include "Chorus2FX.h"
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QFile>
+#include <QTextStream>
+
+static void logChorus(bool on, DWORD handle, const char *reason)
+{
+    const QString dir = QCoreApplication::applicationDirPath();
+    if (!QFile::exists(dir + "/debug-logs.txt")) return;
+    QFile f(dir + "/chorus.log");
+    if (f.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+        QTextStream(&f) << QDateTime::currentDateTime().toString(Qt::ISODateWithMs)
+            << " stream=" << handle << " on=" << int(on) << " source=" << reason << "\n";
+}
 
 Chorus2FX::Chorus2FX(DWORD stream, int priority) : FX(priority)
 {
@@ -9,6 +23,7 @@ Chorus2FX::Chorus2FX(DWORD stream, int priority) : FX(priority)
 
 Chorus2FX::~Chorus2FX()
 {
+    changeSource = "destroy";
     if (_on)
         off();
 }
@@ -19,6 +34,7 @@ void Chorus2FX::on()
         return;
 
     _on = true;
+    logChorus(true, stream, changeSource);
 
     if (stream == 0)
         return;
@@ -45,6 +61,7 @@ void Chorus2FX::off()
         return;
 
     _on = false;
+    logChorus(false, stream, changeSource);
 
     if (stream == 0)
         return;
@@ -205,9 +222,11 @@ void Chorus2FX::setStreamHandle(DWORD stream)
 {
     if (_on)
     {
+        changeSource = "rebind";
         off();
         this->stream = stream;
         on();
+        changeSource = "control";
     }
     else
     {

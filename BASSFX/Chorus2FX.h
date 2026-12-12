@@ -36,9 +36,16 @@ public:
 
     QList<float> params();
     void setParams(const QList<float> &params);
+    void setFromSettings(bool enabled, const char *reason) {
+        changeSource = reason;
+        setBypass(!enabled);
+        changeSource = "control";
+    }
     void setStreamHandle(DWORD stream);
     void setBypass(bool b);
     void reset();
+private:
+    const char *changeSource = "control";
 };
 
 #endif // CHORUSFX2_H

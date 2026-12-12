@@ -70,6 +70,7 @@ struct MasterMeter {
 };
 
 PTHKCORE_EXPORT void initMasterDsp(int channels, int sampleRate);
+PTHKCORE_EXPORT void processAudioLimiter(float *samples, size_t frames, float outGain);
 PTHKCORE_EXPORT void processMasterDsp(float *samples, size_t frames, float outGain = 1.0f);
 PTHKCORE_EXPORT void setMasterParams(const MasterParams &p);
 PTHKCORE_EXPORT MasterParams masterParams();

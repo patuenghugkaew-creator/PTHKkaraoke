@@ -193,6 +193,9 @@ private:
     QTimer audioSaveTimer;
     void loadAudioFaders();
     void saveAudioFaders();
+    void recordAudioFaders(class SettingsBatch &st);
+    void saveSettings(bool background);
+    QByteArray lastSavedSettings;     // what the last save wrote (the 10-minute save skips the same)
     void pushAudioGain(int strip);
     void showFaderSet();        // put the faders of the current set (audio / MIDI) on the strips
 };

@@ -81,6 +81,7 @@ public:
     DWORD attached() const { return source; }
 
     // "เสียงใส" (see AudioClarity.h), any thread
+    void setEqBypass(bool b) { bypass.store(b); }
     void setClear(bool on) { clarity.setOn(on); }
     bool isClear() const { return clarity.isOn(); }
 
@@ -324,10 +325,14 @@ private:
             m->mx.unlock();
         }
 
-        m->clarity.process(s, frames, ch);      // "เสียงใส" first, then the faders' EQ
+        const bool bypass = m->bypass.load();
+        if (!bypass && m->wasBypassed)
+            std::memset(m->z, 0, sizeof(m->z));
+        m->wasBypassed = bypass;
+        if (!bypass) m->clarity.process(s, frames, ch);      // "เสียงใส" first, then the faders' EQ
 
         // EQ: only the bands that are not flat
-        for (int k = 0; k < kEqBands; ++k) {
+        for (int k = 0; !bypass && k < kEqBands; ++k) {
             const FCoef c = m->active[k];
             if (!c.on)
                 continue;
@@ -391,6 +396,8 @@ private:
     std::atomic<float> level[kStrips];
     std::atomic<float> total{0.0f};
     std::atomic<float> vocalGain{1.0f};
+    std::atomic<bool> bypass{true};
+    bool wasBypassed = false;
     AudioClarity clarity;
     double rate = 44100.0;
     DWORD source = 0;

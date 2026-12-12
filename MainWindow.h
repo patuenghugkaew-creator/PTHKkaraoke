@@ -184,6 +184,30 @@ public:
     void ytQueueTick();
     bool ytCopyAiReadyAt(qint64 ms, int *percent);  // the AI of that copy at a play position
     void ytCopyPendingTick();
+    // Going on from the copy without a break: the copy is opened in the background (muted, its picture
+    // held) a little ahead of the online song, and when the online song gets there, the sound and the
+    // picture change over in the same moment (short sound fades). Paused / not ready in time: as before
+    // (stop, open the copy, jump).
+    QString ytSwapFile;                         // the copy being opened ("" = no switch going on)
+    qint64 ytSwapAt = 0;                        // where it waits (ms)
+    bool ytSwapSeeked = false;
+    int ytSwapTries = 0;
+    QElapsedTimer ytSwapClock, ytSwapSeekClock;
+    QTimer *ytSwapTimer = nullptr;
+    bool ytSwapFading = false;                  // the online sound fading out: the volume leaves it alone
+    qint64 ytPosMs = 0;                         // the online song's last reported place
+    QElapsedTimer ytPosClock;
+    qint64 ytNowMs() const;
+    qint64 ytHeardMs();                         // the place heard / seen now (the AI's sound and picture are late)
+    qint64 ytSwapLeadMs = 80;                   // seek this much ahead: the player takes about as long to jump
+                                                // (learned on every switch; a fixed 300 left the copy ~220 ms ahead)
+    void ytSwapBegin(const QString &file);
+    void ytSwapSeek();
+    void ytSwapTick();
+    void ytSwapFinish();
+    void ytSwapCancel();
+    void setCopySong(const QString &file);      // playingSong becomes the copy (the online song's key kept)
+    Song copySongFor(const QString &file, bool *inLibrary = nullptr) const;  // the copy as a video song
     bool aiPrepareVideo() const;                // the AI separates the playing video song now
     void updateCutButton();                     // the cut button shows whether the AI cut is ready
     void applyCornerDisplay();                  // clock / beat box shown or hidden (settings)
@@ -198,12 +222,18 @@ public:
     void rememberPlayingKey(int transpose);
     void rememberPlayingSpeed(int bpmSpeed);
     // same loudness for every song (Midi/SongLevel.h; MainWindow_Audio.cpp)
-    void startSongLevel();                      // a song starts: its gain from its measured loudness + its own dB
+    void startSongLevel(bool carryOn = false);  // a song starts: its gain from its measured loudness + its own dB
+                                                // carryOn: the same sound goes on (YouTube -> its copy), no step
     void finishSongLevel();                     // it ends: a first measurement during play is remembered
     void changeSongLevel(double stepDb);        // Alt + Up / Down: this song louder / quieter (remembered)
     void measureSongFile(Song *s);              // a video / MP3 song queued: measured in the background
     void onSongFileMeasured(const QString &type, const QString &path, double lufs);
     void applySongLevelGain(double glideMs);
+    void setAudioSoundMode(int mode);
+    int audioSoundMode = 1; // 0 original, 1 original + normalize, 2 custom
+    bool audioSongLevel = false;
+    double audioTarget = -14.0;
+    double levelMeasured = 0.0;
     double autoLevelDbFor(double lufs) const;
     void setSongLevelOn(bool on);
     void setSongLevelTarget(double lufs);
@@ -461,6 +491,7 @@ private:
     bool ytAiLatched = false;           // AI was used: it keeps running, so the cut key works at once
     void applyYtVocalCut();             // after the cut key / settings changed
     void showYtVocalDialog();
+    void showVocalLevelPopup(QWidget *anchor);  // the cut button's arrow: vocal / music level at once
     struct DelayedFrame { qint64 t; QPixmap img; };   // QPixmap: no copy/convert per frame
     std::deque<DelayedFrame> delayedFrames;     // the YouTube picture kept for the AI delay
     QElapsedTimer frameClock;
@@ -490,6 +521,15 @@ private:
     QString levelType, levelPath;           // the song being measured
     bool levelKnown = false;                // its loudness came from the database / its file
     bool levelAdjusted = false;             // measured while playing, gain set
+    bool levelCarried = false;              // went on from the online song's level: later changes glide slowly
+    bool levelCut = false;                  // the vocal cut is heard: the sound heard is measured, not the file's
+    bool levelCutSeen = false;              // the cut was heard since the measure started (then not remembered)
+    int levelRefines = 0;                   // audio songs: the first reading looked at again at 30 s and 60 s
+    bool songLevelCutHeard() const;
+    void songLevelCutChanged();             // after the cut key / levels changed during the song
+    double heardToLevel(double lufs) const; // a reading of the cut sound -> its level without the music %
+    void measureCutStems();                 // the cut sound's loudness from the song's AI stems (whole song)
+    QHash<QString, double> cutStemsLevel;   // "stems file|music|vocal" -> LUFS as heard
     double levelAutoDb = 0.0;               // from its loudness
     double levelOffsetDb = 0.0;             // the operator's own (Alt + Up / Down)
     QSet<QString> levelMeasuring;           // "type|path" files being measured

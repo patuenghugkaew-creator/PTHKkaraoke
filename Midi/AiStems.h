@@ -918,6 +918,7 @@ private:
 // ---- the player side: a DSP on the song's own (stereo) sound -------------------------------------
 // Where the AI windows are made: music (+ the vocal level) from the stems. Elsewhere: the fast cut.
 // Both paths have the same delay (the fast cut's), and the change between them glides (~30 ms).
+#include "StemResampler.h"
 class StemMixer
 {
 public:
@@ -929,6 +930,7 @@ public:
         dv.assign(size_t(lat), 0);
         rampStep = 1.0f / (0.03f * float(rate));
         ratio = double(AiVocalEngine::SR) / double(rate);
+        resampler.prepare(ratio);
     }
 
     void setCut(bool on) { cut.store(on); }
@@ -980,19 +982,15 @@ public:
             return;
         }
         if (valid)
-            readStems(fa, fb);
+            readStems(fa - StemResampler::Radius, fb + StemResampler::Radius);
         const float gv = gV.load(), gm = gM.load();
         for (int i = 0; i < n; ++i) {
             float aiL = 0.0f, aiR = 0.0f;
             if (valid) {
                 const double f = (p0 + i) * ratio - double(fa);
                 const long long i0 = (long long)f;
-                const float fr = float(f - double(i0));
                 float inst[2];
-                for (int c = 0; c < 2; ++c) {
-                    const float a = at(i0, c), b = at(i0 + 1, c);
-                    inst[c] = a + (b - a) * fr;
-                }
+                resampler.stereo(rd.data() + (size_t(i0) + StemResampler::Radius) * 4, f - double(i0), inst);
                 aiL = inst[0] * gm + (dry[size_t(i) * 2] - inst[0]) * gv;
                 aiR = inst[1] * gm + (dry[size_t(i) * 2 + 1] - inst[1]) * gv;
             }
@@ -1025,12 +1023,7 @@ private:
         dpos = (dpos + 1) % lat;
     }
 
-    float at(long long i, int c) const
-    {
-        if (i < 0 || i >= (long long)(rd.size() / 4))
-            return 0.0f;
-        return rd[size_t(i) * 4 + size_t(c)] / 32767.0f;
-    }
+    StemResampler resampler;
 
     // stems frames [a, b) into rd (silent where not readable)
     void readStems(long long a, long long b)

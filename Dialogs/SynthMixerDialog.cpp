@@ -1,5 +1,6 @@
 #include "SynthMixerDialog.h"
 #include "ui_SynthMixerDialog.h"
+#include "SettingsBatch.h"
 
 #include "MainWindow.h"
 
@@ -286,7 +287,7 @@ SynthMixerDialog::SynthMixerDialog(QWidget *parent, MainWindow *mainWin) : //, M
 
     settingTimer.setInterval(10 * 60000);
     settingTimer.start();
-    connect(&settingTimer, SIGNAL(timeout()), this, SLOT(settingValues()));
+    connect(&settingTimer, &QTimer::timeout, this, [this]() { saveSettings(true); });
 
     // audio song faders (see setAudioMode)
     loadAudioFaders();
@@ -482,7 +483,7 @@ SynthMixerDialog::SynthMixerDialog(QWidget *parent, MainWindow *mainWin) : //, M
             bool chorusOn = st.value("MasterChorusOn", false).toBool();
             QList<float> chorusParams = st.value("MasterChorusParams").value<QList<float>>();
             for (auto cr : synth->chorusFXs()) {
-                if (chorusOn) cr->on();
+                if (chorusOn) cr->setFromSettings(true, "startup");
                 if (chorusParams.count() > 0)
                     cr->setParams(chorusParams);
             }
@@ -862,7 +863,7 @@ void SynthMixerDialog::reloadFromSettings()
         for (auto cr : synth->chorusFXs()) {
             if (chorusParams.count() > 0)
                 cr->setParams(chorusParams);
-            if (chorusOn) cr->on(); else cr->off();
+            cr->setFromSettings(chorusOn, "reload");
         }
         const bool reverbOn = st.value("MasterReverbOn", false).toBool();
         const QList<float> reverbParams = st.value("MasterReverbParams").value<QList<float>>();
@@ -989,22 +990,27 @@ QMap<InstrumentType, InstCh *> *SynthMixerDialog::mixChannelMapPtr()
 
 void SynthMixerDialog::settingValues()
 {
+    saveSettings(false);
+}
+
+// background = the 10-minute save: nothing changed = nothing written, else written off the
+// screen's thread (each write waited for the disk: seconds on a portable USB hard disk)
+void SynthMixerDialog::saveSettings(bool background)
+{
     if (skipSave)
         return;
 
-    {   // master volume lives in the application config
-        QSettings app(Config::CONFIG_APP_FILE_PATH, QSettings::IniFormat);
-        app.setValue("MidiVolume", player->volume());
-    }
+    SettingsBatch app;      // master volume lives in the application config
+    app.setValue("MidiVolume", player->volume());
 
-    QSettings st(Config::CONFIG_SYNTH_FILE_PATH, QSettings::IniFormat);
+    SettingsBatch st;
     st.setValue("Size", this->size());
     st.setValue("SplitterSize", QVariant::fromValue(ui->splitter->sizes()));
     st.setValue("ScrollInstrument", ui->scrollArea->horizontalScrollBar()->value());
     st.setValue("ScrollBusGroup", ui->scrollArea_2->horizontalScrollBar()->value());
 
     st.setValue("WindowNoParent", parent() == 0);
-    saveAudioFaders();
+    recordAudioFaders(st);
     st.setValue("WindowStaysOnTop", staysOnTop);
 
     // soundfont presets
@@ -1124,6 +1130,16 @@ void SynthMixerDialog::settingValues()
         st.setValue("VstChunks", QVariant::fromValue(fxC));
     }
     st.endArray();
+
+    const QByteArray fp = app.fingerprint() + st.fingerprint();
+    if (background && fp == lastSavedSettings)
+        return;
+    lastSavedSettings = fp;
+    const QString appFile = Config::CONFIG_APP_FILE_PATH, synthFile = Config::CONFIG_SYNTH_FILE_PATH;
+    SettingsBatch::write([app, st, appFile, synthFile]() {
+        app.writeTo(appFile);
+        st.writeTo(synthFile);
+    }, !background);
 }
 
 void SynthMixerDialog::setSoundfontPresets(int presets)
@@ -1248,7 +1264,14 @@ void SynthMixerDialog::loadAudioFaders()
 
 void SynthMixerDialog::saveAudioFaders()
 {
-    QSettings st(Config::CONFIG_SYNTH_FILE_PATH, QSettings::IniFormat);
+    SettingsBatch st;
+    recordAudioFaders(st);
+    const QString synthFile = Config::CONFIG_SYNTH_FILE_PATH;
+    SettingsBatch::write([st, synthFile]() { st.writeTo(synthFile); }, false);
+}
+
+void SynthMixerDialog::recordAudioFaders(SettingsBatch &st)
+{
     st.beginGroup("AudioSong");
     for (int i = 0; i < kAudioStrips; ++i) {
         st.setValue(QString("Level%1").arg(i), audioLevel[i]);

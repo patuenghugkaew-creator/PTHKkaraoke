@@ -277,6 +277,37 @@ public:
         return m.seconds() >= 5.0 ? m.lufs() : -100.0;
     }
 
+    // ---- worker thread: the AI stems of a song (<file>.ai.wav: music L/R, vocals L/R) as heard with
+    // the vocal cut: music x music + vocals x vocal. -100 when it can't be read.
+    static double measureStems(const QString &path, float music, float vocal)
+    {
+        const HSTREAM h = BASS_StreamCreateFile(FALSE, path.utf16(), 0, 0,
+                                                BASS_STREAM_DECODE | BASS_SAMPLE_FLOAT | BASS_UNICODE);
+        if (!h)
+            return -100.0;
+        BASS_CHANNELINFO ci;
+        if (!BASS_ChannelGetInfo(h, &ci) || ci.chans != 4) {
+            BASS_StreamFree(h);
+            return -100.0;
+        }
+        LoudnessMeter m;
+        m.prepare(int(ci.freq));
+        std::vector<float> buf(size_t(16384) * 4), mix(size_t(16384) * 2);
+        for (;;) {
+            const DWORD got = BASS_ChannelGetData(h, buf.data(), DWORD(buf.size() * sizeof(float)) | BASS_DATA_FLOAT);
+            if (got == DWORD(-1) || got == 0)
+                break;
+            const size_t frames = size_t(got) / (sizeof(float) * 4);
+            for (size_t i = 0; i < frames; ++i) {
+                mix[i * 2] = buf[i * 4] * music + buf[i * 4 + 2] * vocal;
+                mix[i * 2 + 1] = buf[i * 4 + 1] * music + buf[i * 4 + 3] * vocal;
+            }
+            m.add(mix.data(), frames, 2);
+        }
+        BASS_StreamFree(h);
+        return m.seconds() >= 5.0 ? m.lufs() : -100.0;
+    }
+
 private:
     std::mutex mx;
     LoudnessMeter meter;

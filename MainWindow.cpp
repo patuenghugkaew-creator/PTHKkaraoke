@@ -726,6 +726,7 @@ MainWindow::MainWindow(QWidget *parent) :
         // Audio songs (YouTube / video / MP3) on the synth mixer: band levels (see AudioBandMeter.h)
         {
             audioMeter = new AudioBandMeter();
+            audioMeter->setEqBypass(settings->value("AudioSoundMode", 1).toInt() != 2);
             audioMeter->setClear(settings->value("AudioClear", true).toBool());   // "เสียงใส"
             if (synthMix)
                 synthMix->setAudioEq(audioMeter);       // the audio song faders drive its EQ
@@ -971,8 +972,10 @@ MainWindow::MainWindow(QWidget *parent) :
             });
 
             // karaoke tools
-            btnMuteVocal = mk(tr("ตัดเสียงร้อง"), "mic", tr("ปิด / เปิด เสียงร้องนำ (*)"));
+            btnMuteVocal = mk(tr("ตัดเสียงร้อง"), "mic", tr("ปิด / เปิด เสียงร้องนำ (*)\n"
+                                                         "ลูกศรด้านขวา: ปรับระดับเสียงร้อง / ดนตรี ตอนตัด"));
             btnMuteVocal->setCheckable(true);
+            btnMuteVocal->setArrow([this]() { showVocalLevelPopup(btnMuteVocal); });
             connect(btnMuteVocal, &QAbstractButton::toggled, this, [this](bool on) {
                 if (ui->chMix->isMuteVoice() != on)
                     ui->chMix->setMuteVoice(on);

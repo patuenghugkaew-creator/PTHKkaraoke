@@ -182,6 +182,8 @@ public:
     void pause();
     void resume();
     void stopVideo();
+    // stops it for certain, also a clip still loading: the page is emptied (next play loads it again)
+    void silence();
     void seek(qint64 ms, bool allowSeekAhead = true);
     void setVolume(int volume);
     void setSubtitlesVisible(bool visible);
@@ -210,6 +212,7 @@ private:
     qint64 lastPos = -1;        // stuck-at-the-end detection (see poll)
     int stuckMs = 0;
     bool pageReady = false;
+    bool playerUp = false;      // YouTube's player in the page answers (its API loaded): stopVideo() works
     bool subtitlesVisible = false;
 };
 #endif

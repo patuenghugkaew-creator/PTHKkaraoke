@@ -38,6 +38,7 @@
 #include <atomic>
 #include <bass.h>
 #include <bassmidi.h>
+#include "UsbDiskAwake.h"
 
 #include "BASSFX/VSTFX.h"
 #include "version.h"
@@ -176,12 +177,66 @@ int main(int argc, char *argv[])
 
     // Player edition: MainWindow is the visible karaoke player (search, playlist,
     // lyrics); the synth mixer is a second window that only hides when closed.
+    // The song databases into memory first, before the soundfonts take the disk ("load all"): the
+    // screen's thread asks the database all the time, and from a portable USB hard disk each query
+    // waited for the disk while it read soundfonts / videos - the window hung up to 45 s (2026-12-12).
+    // Then the embedded browser and the AI: the first YouTube clip loaded them page by page from
+    // the USB disk while the soundfonts were read, and the window stood still 20 s (2026-12-12).
+    const QString appDir = QCoreApplication::applicationDirPath();
+    for (const QString &warm : { Config::DATABASE_FILE_PATH, Config::DATABASE_DIR_PATH + "/Lyrics.db3",
+                                 appDir + "/Qt5WebEngineCore.dll", appDir + "/QtWebEngineProcess.exe",
+                                 appDir + "/resources/icudtl.dat", appDir + "/resources/qtwebengine_resources.pak",
+                                 appDir + "/resources/qtwebengine_resources_100p.pak",
+                                 appDir + "/onnxruntime.dll", appDir + "/DirectML.dll" })
+        MidiSynthesizer::warmFile(warm, [warm](qint64 ms) {
+            startLog(QString("read into memory in %1 ms: %2").arg(ms).arg(QFileInfo(warm).fileName()));
+        });
+#ifdef _WIN32
+    // A loaded DLL runs from its own mapped pages: those are read in too (the browser's child
+    // process maps the same pages).
+    MidiSynthesizer::diskQueue([]() {
+        QElapsedTimer t;
+        t.start();
+        const char *base = reinterpret_cast<const char *>(GetModuleHandleW(L"Qt5WebEngineCore.dll"));
+        if (!base)
+            return;
+        const auto *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(base);
+        const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS *>(base + dos->e_lfanew);
+        const size_t size = nt->OptionalHeader.SizeOfImage;
+        volatile char sink = 0;
+        for (size_t off = 0; off < size; ) {
+            MEMORY_BASIC_INFORMATION mbi;
+            if (!VirtualQuery(base + off, &mbi, sizeof mbi))
+                break;
+            const size_t end = (std::min)(size, size_t(static_cast<const char *>(mbi.BaseAddress) - base) + mbi.RegionSize);
+            const bool readable = mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+            for (; off < end; off += 4096)
+                if (readable)
+                    sink = sink ^ base[off];
+        }
+        startLog(QString("read into memory in %1 ms: Qt5WebEngineCore.dll pages").arg(t.elapsed()));
+    });
+#endif
+    // a portable USB hard disk must not fall asleep between songs (UsbDiskAwake.h)
+    UsbDiskAwake::start({ Config::DATABASE_FILE_PATH, QCoreApplication::applicationFilePath() },
+                        [](const QString &line) { startLog(line); });
     startLog("before the main window");
     MainWindow w;
     startLog("main window built");
     qApp->setWindowIcon(QIcon(":/Icons/App/pthk.png"));
 
     checkDatabase(splash, w.database());
+#ifdef _WIN32
+    {   // the song table into the program's own memory before the soundfonts take Windows' (SongDatabase::fillCache)
+        MEMORYSTATUSEX ms = {};
+        ms.dwLength = sizeof ms;
+        GlobalMemoryStatusEx(&ms);
+        if (UsbDiskAwake::onUsbDisk(Config::DATABASE_FILE_PATH) || ms.ullTotalPhys >= 8ULL << 30) {
+            w.database()->fillCache();
+            startLog("song database in memory");
+        }
+    }
+#endif
     startLog("database checked");
     loadSoundfonts(splash, w.midiPlayer()->midiSynthesizer());
     startLog("soundfonts loaded");

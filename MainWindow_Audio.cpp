@@ -2,6 +2,7 @@
 #include "MainWindow_p.h"
 #include "Midi/FaderTaper.h"
 #include "Widgets/EdgeQuickPanel.h"
+#include <QWidgetAction>
 
 int MainWindow::effectiveVolume() const
 {
@@ -31,11 +32,11 @@ void MainWindow::applyVolume()
     videoPlayer->setVolume(videoAudioTempo ? 0 : v);
     setVideoAudioVolume();
 #ifdef PTHK_WEBENGINE
-    if (ytPlayer)
+    if (ytPlayer && !ytSwapFading)
         ytPlayer->setVolume(ytAudioLive() ? 100 : v);
 #endif
 #ifdef KM_HAVE_PROCLOOP
-    if (ytAudio && ytAudio->running()) {
+    if (ytAudio && ytAudio->running() && !ytSwapFading) {
         const float ytVol = float(fadeGain) * (float(v) / 100.0f);
         ytAudio->fadeVolume(ytVol, 0);
     }
@@ -68,7 +69,7 @@ void MainWindow::updateYtAudio()
 #ifdef KM_HAVE_PROCLOOP
     const bool wasLive = ytAudioLive();
     if (ytAudioLive()) {
-        if (!ytQuietClock.isValid() || ytQuietClock.elapsed() > 1000) {
+        if (ytAudio->takeTooLoud() || !ytQuietClock.isValid() || ytQuietClock.elapsed() > 1000) {
             ytQuietClock.start();
             ytAudio->keepQuiet();               // also a new audio session of the next clip
         }
@@ -140,7 +141,76 @@ void MainWindow::applyYtVocalCut()
     ytAudio->setAiMode(ai && ytAiLatched);
     if (!(ai && ytAiLatched))
         delayedFrames.clear();
+    songLevelCutChanged();
 #endif
+}
+
+// The cut button's arrow: the levels used while the vocal is cut (YouTube / video / MP3), changed
+// as the song plays, without going into the settings dialog (owner 2026-12-12: "too deep")
+void MainWindow::showVocalLevelPopup(QWidget *anchor)
+{
+    QMenu m(this);
+    QWidget *box = new QWidget(&m);
+    QGridLayout *g = new QGridLayout(box);
+    g->setContentsMargins(14, 10, 14, 6);
+    g->setHorizontalSpacing(10);
+
+    QLabel *title = new QLabel(tr("ระดับเสียงตอนตัดเสียงร้อง"), box);
+    QFont f = title->font();
+    f.setBold(true);
+    title->setFont(f);
+    g->addWidget(title, 0, 0, 1, 3);
+
+    auto row = [&](int r, const QString &name, const char *key, int def, int max) {
+        QSlider *s = new QSlider(Qt::Horizontal, box);
+        s->setRange(0, max);
+        s->setPageStep(10);
+        s->setValue(qBound(0, settings->value(key, def).toInt(), max));
+        s->setMinimumWidth(220);
+        QLabel *v = new QLabel(QString::number(s->value()) + "%", box);
+        v->setMinimumWidth(v->fontMetrics().horizontalAdvance("200%"));
+        v->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        g->addWidget(new QLabel(name, box), r, 0);
+        g->addWidget(s, r, 1);
+        g->addWidget(v, r, 2);
+        connect(s, &QSlider::valueChanged, &m, [this, v, key](int x) {
+            v->setText(QString::number(x) + "%");
+            settings->setValue(key, x);
+#ifdef KM_HAVE_PROCLOOP
+            applyYtVocalCut();
+#endif
+            applyVideoVocalCut();               // heard at once in the playing song
+        });
+        return s;
+    };
+    QSlider *voc = row(1, tr("เสียงร้อง"), "YtVocalLevel", 0, 100);
+    voc->setToolTip(tr("0% = ตัดเสียงร้องหมด  ·  เลื่อนขึ้นเพื่อเหลือเสียงร้องไว้เป็นไกด์"));
+    QSlider *mus = row(2, tr("ดนตรี"), "YtMusicLevel", 100, 200);
+    mus->setToolTip(tr("ดนตรีหลังตัดเสียงร้องมักเบาลง เลื่อนเกิน 100% เพื่อเร่งให้ดังเท่าเดิม (แนะนำ 120-140%)"));
+
+    QLabel *hint = new QLabel(ui->chMix->isMuteVoice()
+        ? tr("ใช้กับเพลง YouTube / วิดีโอ / MP3 (เพลง MIDI ปิดเสียงร้องนำทั้งหมด)")
+        : tr("ตอนนี้ยังไม่ได้ตัดเสียงร้อง: กดปุ่ม \"ตัดเสียงร้อง\" ก่อนจึงจะได้ยินผล"), box);
+    hint->setStyleSheet("color: gray;");
+    hint->setWordWrap(true);
+    g->addWidget(hint, 3, 0, 1, 3);
+
+    QWidgetAction *wa = new QWidgetAction(&m);
+    wa->setDefaultWidget(box);
+    m.addAction(wa);
+    m.addSeparator();
+    QAction *more = m.addAction(tr("ตั้งค่าตัดเสียงร้องทั้งหมด (วิธีตัด / รุ่น AI)..."));
+    connect(more, &QAction::triggered, this, [this]() {
+        QTimer::singleShot(0, this, [this]() { showYtVocalDialog(); });
+    });
+
+    // above the button (the bar is at the bottom of the screen)
+    const QSize sz = m.sizeHint();
+    QPoint at = anchor->mapToGlobal(QPoint(anchor->width() - sz.width(), -sz.height()));
+    if (at.x() < 0)
+        at.setX(anchor->mapToGlobal(QPoint(0, 0)).x());
+    voc->setFocus();
+    m.exec(at);
 }
 
 void MainWindow::showYtVocalDialog()
@@ -361,6 +431,8 @@ void MainWindow::loadTransitionSettings()
     fadeOutMs = settings->value("TransitionFadeOutMs", 2000).toInt();
     endAfterLyrics = settings->value("TransitionEndAfterLyrics", true).toBool();
     endAfterLyricsSec = settings->value("TransitionEndAfterLyricsSec", 2).toInt();
+    audioSoundMode = qBound(0, settings->value("AudioSoundMode", 1).toInt(), 2);
+    audioTarget = qBound(-18.0, settings->value("AudioTargetLUFS", -14.0).toDouble(), -10.0);
     songLevelOn = settings->value("SongLevelOn", true).toBool();
     // "SongLevelOut": the loudness at the output (main volume at 0 dB). The old "SongLevelTarget" (-16)
     // was taken before the console's -6 dB headroom, so songs came out near -22 LUFS: far quieter than a
@@ -384,28 +456,175 @@ double MainWindow::autoLevelDbFor(double lufs) const
     return qBound(-24.0, songLevelTarget + headroomDb - lufs, 12.0);
 }
 
-void MainWindow::applySongLevelGain(double glideMs)
+void MainWindow::setAudioSoundMode(int mode)
 {
-    SongLevel::get().setGainDb((songLevelOn ? levelAutoDb : 0.0) + levelOffsetDb, glideMs);
+    audioSoundMode = qBound(0, mode, 2);
+    settings->setValue("AudioSoundMode", audioSoundMode);
+    if (audioMeter) audioMeter->setEqBypass(audioSoundMode != 2);
+    if (audioSongLevel) applySongLevelGain(250);
+    uiLog(QString("audio mode %1, target %2 LUFS").arg(audioSoundMode).arg(audioTarget));
 }
 
-void MainWindow::startSongLevel()
+void MainWindow::applySongLevelGain(double glideMs)
 {
+    double gain = songLevelOn ? levelAutoDb : 0.0;
+    if (audioSongLevel && audioSoundMode == 0)
+        gain = -20.0 * std::log10(double(FaderTaper::kOutputHeadroom));
+    if (audioSongLevel && audioSoundMode == 1)
+        gain = std::isfinite(levelMeasured) ? qBound(-24.0, audioTarget - levelMeasured
+            - 20.0 * std::log10(double(FaderTaper::kOutputHeadroom)), 12.0) : 0.0;
+    SongLevel::get().setGainDb(gain + levelOffsetDb, glideMs);
+}
+
+// The vocal cut takes the singer's share out: the karaoke sound is a few dB quieter than the song.
+// The loudness from the database / file is the whole song's, so with the cut heard it is only a first
+// guess (kCutDropDb under it) and the sound heard is measured instead. A YouTube song went from the
+// online song (not cut, its gain from a quiet 10 s intro: +12 dB) to its copy with the AI cut at the
+// file's whole-song level (+2 dB): ~10 dB quieter at once (owner 2026-12-12: "เสียงจะเบาลงมาก").
+static constexpr double kCutDropDb = 3.0;
+
+bool MainWindow::songLevelCutHeard() const
+{
+    if (!audioSongLevel || !ui->chMix->isMuteVoice() || keepIdleVocal())
+        return false;
+    return levelType != "YOUTUBE" || !ytFetchOnline;   // online while its copy downloads: not cut
+}
+
+double MainWindow::heardToLevel(double lufs) const
+{
+    if (!levelCut)
+        return lufs;
+    // the meter hears the music level of the cut (0-200%): that stays the operator's choice
+    const double music = qBound(0.05, settings->value("YtMusicLevel", 100).toInt() / 100.0, 2.0);
+    return lufs - 20.0 * std::log10(music);
+}
+
+// The cut switched on / off during an audio song: a first guess at once, then measured again.
+void MainWindow::songLevelCutChanged()
+{
+    if (levelPath.isEmpty() || !audioSongLevel)
+        return;
+    if (levelPath != playingSong.path() || levelType != playingSong.songType())
+        return;                                 // a new song is being set up (startSongLevel follows)
+    const bool cut = songLevelCutHeard();
+    if (cut == levelCut)
+        return;
+    levelCut = levelCutSeen = cut;
+    double whole = std::nan(""), own = 0.0;
+    if (db)
+        db->songLevel(levelType, levelPath, &whole, &own);
+    double guess;
+    if (!std::isnan(whole))
+        guess = cut ? whole - kCutDropDb : whole;
+    else if (std::isfinite(levelMeasured))
+        guess = cut ? levelMeasured - kCutDropDb : levelMeasured + kCutDropDb;
+    else
+        return;
+    levelKnown = !cut && !std::isnan(whole);
+    levelAdjusted = false;
+    levelRefines = 0;
+    levelAutoDb = autoLevelDbFor(levelMeasured = guess);
+    SongLevel::get().restartMeasure();
+    applySongLevelGain(1500);
+    if (!levelKnown && songLevelTimer)
+        songLevelTimer->start();
+    uiLog(QString("song level: vocal cut %1 -> %2 LUFS for now%3").arg(cut ? "on" : "off")
+              .arg(guess, 0, 'f', 1).arg(levelKnown ? "" : ", measured as it plays"));
+}
+
+// With the cut heard and the AI stems of the whole song there, the cut sound's own loudness is read
+// from them (in the background, ~1-3 s): the right gain from the start, not after a quiet intro.
+// A music video read -21 LUFS in its first 10 s (+12 dB), then the song came in and the limiter
+// pressed 9 dB for 30 s, then the gain fell 8.5 dB (2026-12-12).
+void MainWindow::measureCutStems()
+{
+    if (levelPath.isEmpty() || !levelCut || !videoStemMixer || videoAudioFile.isEmpty())
+        return;
+    if (!AiStemMaker::hasStems(videoAudioFile))
+        return;
+    const QString stems = AiStemMaker::stemPath(videoAudioFile);
+    const float music = qBound(0, settings->value("YtMusicLevel", 100).toInt(), 200) / 100.0f;
+    const float vocal = qBound(0, settings->value("YtVocalLevel", 0).toInt(), 100) / 100.0f;
+    const QString key = QString("%1|%2|%3").arg(stems).arg(music).arg(vocal);
+    const QString type = levelType, path = levelPath;
+    QPointer<MainWindow> self(this);
+    auto apply = [self, type, path, key](double heard) {
+        if (!self || heard <= -70.0)
+            return;
+        self->cutStemsLevel.insert(key, heard);
+        if (type != self->levelType || path != self->levelPath || !self->levelCut || self->levelKnown)
+            return;
+        double l = -100.0, sec = 0.0;
+        SongLevel::get().reading(&l, &sec);
+        self->levelKnown = true;                // the whole song's cut sound: nothing to measure while it plays
+        self->levelAutoDb = self->autoLevelDbFor(self->levelMeasured = self->heardToLevel(heard));
+        self->applySongLevelGain(sec < 3.0 ? 500 : 4000);
+        uiLog(QString("song level: vocal cut sound from the AI stems: %1 LUFS heard -> %2 LUFS (at %3 s)")
+                  .arg(heard, 0, 'f', 1).arg(self->levelMeasured, 0, 'f', 1).arg(sec, 0, 'f', 0));
+    };
+    if (cutStemsLevel.contains(key)) {
+        apply(cutStemsLevel.value(key));
+        return;
+    }
+    if (!levelPool) {
+        levelPool = new QThreadPool(this);
+        levelPool->setMaxThreadCount(1);
+    }
+    levelPool->start([apply, stems, music, vocal]() {
+        const double v = SongLevel::measureStems(stems, music, vocal);
+        QMetaObject::invokeMethod(qApp, [apply, v]() { apply(v); }, Qt::QueuedConnection);
+    });
+}
+
+void MainWindow::startSongLevel(bool carryOn)
+{
+    // carryOn (a YouTube song going on from its copy): the online song's level, as it was when the
+    // copy took over. The gain glides from there to the copy's own over 8 s, so the switch itself
+    // has no step (the copy started at "a video's usual level", a few dB away, right at the switch).
+    double carryMeasured = levelMeasured;
+    const double carryOffset = levelOffsetDb;
+    if (carryOn && !levelKnown && !levelCut) {
+        // the online song's whole reading so far, not only its first 10 s (often a quiet intro)
+        double l = -100.0, sec = 0.0;
+        SongLevel::get().reading(&l, &sec);
+        if (sec >= 20.0 && l > -70.0)
+            carryMeasured = l;
+    }
     finishSongLevel();
+    levelCarried = carryOn;
     levelType = playingSong.songType();
+    levelMeasured = std::nan("");
+    audioSongLevel = levelType == "YOUTUBE" || levelType == "VIDEO" || levelType == "MP3";
+    player->midiSynthesizer()->setAudioSongFx(audioSongLevel);
+    if (audioSongLevel)
+        uiLog(QString("audio mode %1, target %2 LUFS, MIDI FX bypass").arg(audioSoundMode).arg(audioTarget));
     levelPath = playingSong.path();
     levelKnown = false;
     levelAdjusted = false;
+    levelRefines = 0;
+    levelCut = levelCutSeen = songLevelCutHeard();
     levelAutoDb = 0.0;
     levelOffsetDb = 0.0;
     double lufs = std::nan(""), own = 0.0;
     if (db)
         db->songLevel(levelType, levelPath, &lufs, &own);
     levelOffsetDb = own;
+    if (carryOn && own == 0.0 && carryOffset != 0.0) {
+        levelOffsetDb = carryOffset;            // the operator's dB for the online song: also the copy's
+        if (db)
+            db->rememberSongGain(levelType, levelPath, levelOffsetDb);
+    }
     double typical = std::nan("");
-    if (!std::isnan(lufs)) {
+    if (!std::isnan(lufs) && levelCut) {
+        levelAutoDb = autoLevelDbFor(levelMeasured = lufs - kCutDropDb);   // the cut sound: measured as it plays
+    } else if (!std::isnan(lufs)) {
         levelKnown = true;
-        levelAutoDb = autoLevelDbFor(lufs);
+        levelAutoDb = autoLevelDbFor(levelMeasured = lufs);
+    } else if (carryOn && std::isfinite(carryMeasured)) {
+        levelMeasured = carryMeasured - (levelCut ? kCutDropDb : 0.0);   // until the copy's own measure comes
+        levelAutoDb = autoLevelDbFor(levelMeasured);
+        if (levelType == "VIDEO" || levelType == "MP3")
+            measureSongFile(&playingSong);      // (usually started when the copy was made)
     } else {
         if (levelType == "VIDEO" || levelType == "MP3")
             measureSongFile(&playingSong);      // ready in a moment (see onSongFileMeasured)
@@ -415,37 +634,78 @@ void MainWindow::startSongLevel()
         if (db)
             typical = db->typicalLoudness(midiTypes.contains(levelType) ? midiTypes : QStringList{ levelType });
         if (!std::isnan(typical))
-            levelAutoDb = autoLevelDbFor(typical);
+            levelAutoDb = autoLevelDbFor(levelMeasured = typical);
     }
     SongLevel::get().restartMeasure();
-    applySongLevelGain(250);
-    uiLog(QString("song level: %1 %2: %3 -> auto %4 dB (own %5 dB)")
+    applySongLevelGain(carryOn ? 8000 : 250);   // the glide starts from the gain playing now
+    uiLog(QString("song level: %1%2 %3: %4 -> auto %5 dB (own %6 dB)")
+          .arg(carryOn ? "(from the online song) " : "")
           .arg(levelType, levelPath)
           .arg(levelKnown ? QString("%1 LUFS").arg(lufs, 0, 'f', 1)
-                          : std::isnan(typical) ? QString("not measured yet")
-                                                : QString("not measured yet, starts as its kind (%1 LUFS)").arg(typical, 0, 'f', 1))
+               : levelCut ? QString("vocal cut heard, %1 LUFS for now, measured as it plays").arg(levelMeasured, 0, 'f', 1)
+               : std::isnan(typical) ? QString("not measured yet")
+                                     : QString("not measured yet, starts as its kind (%1 LUFS)").arg(typical, 0, 'f', 1))
           .arg(levelAutoDb, 0, 'f', 1).arg(levelOffsetDb, 0, 'f', 1));
 
     if (!songLevelTimer) {
         songLevelTimer = new QTimer(this);
         songLevelTimer->setInterval(1000);
         connect(songLevelTimer, &QTimer::timeout, this, [this]() {
-            if (levelPath.isEmpty() || levelKnown || levelAdjusted) {
+            if (levelPath.isEmpty() || levelKnown) {
                 songLevelTimer->stop();
                 return;
             }
             double l = -100.0, sec = 0.0;
             SongLevel::get().reading(&l, &sec);
-            if (sec >= 10.0 && l > -70.0) {     // enough music heard: set the gain once, softly
-                levelAutoDb = autoLevelDbFor(l);
+            if (l <= -70.0)
+                return;
+            // Quieter than assumed: up by 3 dB at most each time (the first 10 s / 30 s are often a
+            // quiet intro: a music video got +12 dB, then the song came in far too loud). Louder: at once.
+            auto settle = [this](double m) {
+                return audioSongLevel && std::isfinite(levelMeasured) && m < levelMeasured - 3.0
+                       ? levelMeasured - 3.0 : m;
+            };
+            if (!levelAdjusted) {
+                if (sec < 10.0)
+                    return;
+                // enough music heard: set the gain, softly
+                levelAutoDb = autoLevelDbFor(levelMeasured = settle(heardToLevel(l)));
                 levelAdjusted = true;
                 // over 8 s: the song started at its kind's usual level, so this is a few dB at most,
                 // too slow to hear as a change (2 s was heard as "loud, then it drops")
                 applySongLevelGain(8000);
-                songLevelTimer->stop();
-                uiLog(QString("song level: first play, %1 LUFS after %2 s -> %3 dB")
-                      .arg(l, 0, 'f', 1).arg(sec, 0, 'f', 0).arg(levelAutoDb, 0, 'f', 1));
+                if (!audioSongLevel)
+                    songLevelTimer->stop();
+                uiLog(QString("song level: first play, %1 LUFS after %2 s -> %3 dB%4")
+                      .arg(l, 0, 'f', 1).arg(sec, 0, 'f', 0).arg(levelAutoDb, 0, 'f', 1)
+                      .arg(levelCut ? " (vocal cut heard)" : ""));
+                return;
             }
+            // the song came in louder than its gain was set for (after an intro): down now, quickly
+            const double heard = heardToLevel(l);
+            if (heard > levelMeasured + 3.0) {
+                levelAutoDb = autoLevelDbFor(levelMeasured = heard);
+                applySongLevelGain(2000);
+                uiLog(QString("song level: came in louder, %1 LUFS after %2 s -> %3 dB%4")
+                      .arg(l, 0, 'f', 1).arg(sec, 0, 'f', 0).arg(levelAutoDb, 0, 'f', 1)
+                      .arg(levelCut ? " (vocal cut heard)" : ""));
+                return;
+            }
+            // audio songs: the first 10 s are often a quiet intro (a YouTube song read -20 LUFS there,
+            // -13.5 over 35 s, and played 6 dB too loud): looked at again at 30 s and 60 s
+            if (sec < (levelRefines == 0 ? 30.0 : 60.0))
+                return;
+            ++levelRefines;
+            const double m = levelRefines >= 2 ? heard : settle(heard);
+            if (std::fabs(m - levelMeasured) >= 1.0) {
+                levelAutoDb = autoLevelDbFor(levelMeasured = m);
+                applySongLevelGain(8000);
+                uiLog(QString("song level: %1 LUFS after %2 s -> %3 dB%4")
+                      .arg(l, 0, 'f', 1).arg(sec, 0, 'f', 0).arg(levelAutoDb, 0, 'f', 1)
+                      .arg(levelCut ? " (vocal cut heard)" : ""));
+            }
+            if (levelRefines >= 2)
+                songLevelTimer->stop();
         });
     }
     if (!levelKnown)
@@ -456,7 +716,7 @@ void MainWindow::finishSongLevel()
 {
     if (levelPath.isEmpty())
         return;
-    if (!levelKnown && db) {
+    if (!levelKnown && !levelCutSeen && db) {   // (a cut sound is not the song's own loudness)
         double l = -100.0, sec = 0.0;
         SongLevel::get().reading(&l, &sec);
         if (sec >= 30.0 && l > -70.0) {         // most of a song: good enough to remember
@@ -480,8 +740,8 @@ void MainWindow::changeSongLevel(double stepDb)
         db->rememberSongGain(levelType, levelPath, levelOffsetDb);
     auto signedDb = [](double d) { return (d > 0 ? "+" : "") + QString::number(d, 'f', 0) + " dB"; };
     QString value = signedDb(levelOffsetDb);
-    if (songLevelOn && (levelKnown || levelAdjusted))
-        value += tr("  • ปรับอัตโนมัติ %1").arg(signedDb(levelAutoDb));
+    if ((audioSongLevel && audioSoundMode != 2 ? audioSoundMode == 1 : songLevelOn) && (levelKnown || levelAdjusted))
+        value += tr("  • ปรับอัตโนมัติ %1").arg(signedDb(audioSongLevel && audioSoundMode == 1 ? SongLevel::get().gainDb() - levelOffsetDb : levelAutoDb));
     ui->detail->setDetail(tr("ความดังเพลงนี้"), value);
     ui->detail->show();
     detailTimer->start(3000);
@@ -531,9 +791,16 @@ void MainWindow::onSongFileMeasured(const QString &type, const QString &path, do
         db->rememberSongLoudness(type, path, lufs);
     uiLog(QString("song level: file %1 measured %2 LUFS").arg(path).arg(lufs, 0, 'f', 1));
     if (type == levelType && path == levelPath && !levelKnown) {   // the song playing now
+        if (levelCut) {                         // the whole song's: a guess until the cut sound is measured
+            if (!levelAdjusted) {
+                levelAutoDb = autoLevelDbFor(levelMeasured = lufs - kCutDropDb);
+                applySongLevelGain(levelCarried ? 8000 : 1000);
+            }
+            return;
+        }
         levelKnown = true;
-        levelAutoDb = autoLevelDbFor(lufs);
-        applySongLevelGain(levelAdjusted ? 2000 : 1000);
+        levelAutoDb = autoLevelDbFor(levelMeasured = lufs);
+        applySongLevelGain(levelCarried ? 8000 : levelAdjusted ? 2000 : 1000);
     }
 }
 
@@ -916,7 +1183,7 @@ void MainWindow::setSongLevelTarget(double lufs)
             SongLevel::get().reading(&l, nullptr);
         }
         if (!std::isnan(l) && l > -70.0)
-            levelAutoDb = autoLevelDbFor(l);
+            levelAutoDb = autoLevelDbFor(levelMeasured = l);
     }
     applySongLevelGain(500);
 }

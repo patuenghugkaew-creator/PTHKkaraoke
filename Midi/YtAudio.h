@@ -99,6 +99,9 @@ public:
             ProcessLoopback::setSessionVolume(capturedPid, kQuiet);
     }
 
+    // GUI thread: the browser was heard at its full level since the last call (see push())
+    bool takeTooLoud() { return tooLoud.exchange(false); }
+
     bool running() const { return tempo != 0 && cap.running(); }
     DWORD pid() const { return capturedPid; }
     DWORD outputHandle() const { return tempo; }   // what the mixer plays (for the level meter)
@@ -141,6 +144,18 @@ public:
     // Counted from the moment the AI is switched on (not only once it plays), so the picture
     // freezes at the switch point and both resume together from there.
     double delaySeconds() const { return useAi && running() && ai->ready() ? ai->delaySeconds() : 0.0; }
+    // GUI thread: how far the sound heard now is behind the browser's place (the AI delay, or
+    // without the AI what waits in the ring, ~0.1 s). A song's copy taking over starts there.
+    double lateSeconds()
+    {
+        if (!running())
+            return 0.0;
+        const double d = delaySeconds();
+        if (d > 0.0)
+            return d;
+        std::lock_guard<std::mutex> lock(m);
+        return double(filled) / 2.0 / double(RATE);
+    }
     // true while the AI is switched on but has not produced sound yet (sound is held silent)
     bool aiWarmingUp() const { return useAi && running() && ai->ready() && !ai->isPlaying(); }
 
@@ -174,9 +189,19 @@ private:
     // capture thread: the sound comes in at kQuiet, so it is amplified back
     void push(const float *d, int n)
     {
+        // The browser's session is not turned down (a new session of the next clip, or turned up
+        // again): it is heard directly, and amplified 33000x here it came out as a loud full-scale
+        // buzz until the next keepQuiet() - which waited for the clip's position to move, so with a
+        // stuck picture it never came (2026-12-12). Its sound is left out and the turn-down asked for.
+        float peak = 0.0f;
+        for (int i = 0; i < n; i++)
+            peak = (std::max)(peak, std::fabs(d[i]));
+        const bool loud = peak > kQuiet * 4.0f;
+        if (loud)
+            tooLoud.store(true);
         if (!inputOpen.load())
             return;
-        const float gain = 1.0f / kQuiet;
+        const float gain = loud ? 0.0f : 1.0f / kQuiet;
         scratch.resize(size_t(n));
 
         double sumSq = 0.0;
@@ -282,6 +307,7 @@ private:
     bool primed = false;
     std::atomic<float> lastRmsDb{-90.0f};
     std::atomic<bool> inputOpen{true};
+    std::atomic<bool> tooLoud{false};
 };
 
 #endif // KM_HAVE_PROCLOOP

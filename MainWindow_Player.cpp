@@ -660,8 +660,10 @@ void MainWindow::ensureAiStems()
                     ytPrepGiveUp(QString("YouTube %1: the AI failed, plays without waiting").arg(ytPrepId));
                     return;
                 }
-                if (ok && QFileInfo(videoAudioFile) == QFileInfo(f))
+                if (ok && QFileInfo(videoAudioFile) == QFileInfo(f)) {
+                    measureCutStems();          // the cut sound's loudness, now that the whole song is made
                     return;                     // the playing song: its AI sound is already heard
+                }
                 if (!ok && QFileInfo(videoAudioFile) != QFileInfo(f) && !isSongPlaying())
                     return;                     // a song in the queue: no message on the screen
                 ui->detail->setDetail(ok ? tr("AI แยกเสียงร้องเสร็จ") : tr("AI แยกเสียงร้องไม่สำเร็จ"),
@@ -724,24 +726,36 @@ void MainWindow::resumeAiStems()
     // What a download that was cut short left behind (yt-dlp's parts and single streams, e.g. a
     // picture-only "name.f136.mp4"): never a song - the AI failed on one (BASS error 17) - and
     // removed when older than an hour (a download running now is younger).
-    static const QRegularExpression leftover("(\\.part|\\.ytdl|\\.part-Frag\\d+|\\.f\\d+\\.(mp4|webm|m4a|mkv))$");
-    const QDateTime old = QDateTime::currentDateTime().addSecs(-3600);
-    int removed = 0;
-    for (const QFileInfo &fi : QDir(dir + "/YouTube").entryInfoList(QDir::Files)) {
-        if (!leftover.match(fi.fileName()).hasMatch() || fi.lastModified() > old)
-            continue;
-        const QString f = fi.absoluteFilePath();
-        if (QFile::remove(f))
-            ++removed;
-        for (const char *ext : { ".ai.wav", ".ai.part.wav", ".ai.part.map" })
-            QFile::remove(f + ext);
-    }
-    if (removed)
-        uiLog(QString("YouTube folder: %1 leftover file(s) of unfinished downloads removed").arg(removed));
-    const QFileInfoList files = QDir(dir + "/YouTube").entryInfoList({ "*.mp4", "*.mkv", "*.webm", "*.mov" }, QDir::Files);
-    for (const QFileInfo &fi : files)
-        if (!leftover.match(fi.fileName()).hasMatch() && !AiStemMaker::hasStems(fi.absoluteFilePath()))
-            enqueueAiStems(fi.absoluteFilePath());
+    // The folder is read on a worker: on a portable USB hard disk the listing (~200 clips, each
+    // with its stems file looked up) held the screen 1.4 s (2026-12-12).
+    QPointer<MainWindow> self(this);
+    std::thread([self, dir]() {
+        static const QRegularExpression leftover("(\\.part|\\.ytdl|\\.part-Frag\\d+|\\.f\\d+\\.(mp4|webm|m4a|mkv))$");
+        const QDateTime old = QDateTime::currentDateTime().addSecs(-3600);
+        int removed = 0;
+        for (const QFileInfo &fi : QDir(dir + "/YouTube").entryInfoList(QDir::Files)) {
+            if (!leftover.match(fi.fileName()).hasMatch() || fi.lastModified() > old)
+                continue;
+            const QString f = fi.absoluteFilePath();
+            if (QFile::remove(f))
+                ++removed;
+            for (const char *ext : { ".ai.wav", ".ai.part.wav", ".ai.part.map" })
+                QFile::remove(f + ext);
+        }
+        QStringList todo;
+        const QFileInfoList files = QDir(dir + "/YouTube").entryInfoList({ "*.mp4", "*.mkv", "*.webm", "*.mov" }, QDir::Files);
+        for (const QFileInfo &fi : files)
+            if (!leftover.match(fi.fileName()).hasMatch() && !AiStemMaker::hasStems(fi.absoluteFilePath()))
+                todo << fi.absoluteFilePath();
+        QMetaObject::invokeMethod(qApp, [self, removed, todo]() {
+            if (!self)
+                return;
+            if (removed)
+                uiLog(QString("YouTube folder: %1 leftover file(s) of unfinished downloads removed").arg(removed));
+            for (const QString &f : todo)
+                self->enqueueAiStems(f);
+        }, Qt::QueuedConnection);
+    }).detach();
 }
 
 // Video / MP3 song sound through the BASS main mixer: vocal cut (AI parts + fast cut, see
@@ -859,6 +873,8 @@ void MainWindow::applyVideoVocalCut()
     videoStemMixer->setFallbackFast(!aiMode || videoAiFastSong);   // AI mode: the voice stays until the AI is ready (no echo)
     videoStemMixer->setUseStems(!videoAiFastSong);
     videoStemMixer->setCut(cut);
+    songLevelCutChanged();                      // the karaoke sound is quieter: measured again
+    measureCutStems();                          // (from its AI stems when the whole song is made)
     if (audioMeter)
         audioMeter->setStemVocalGain(1.0f);
     ensureAiStems();                            // takes a newly chosen model for new work

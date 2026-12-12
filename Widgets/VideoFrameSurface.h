@@ -8,6 +8,8 @@
 #include <QVideoSurfaceFormat>
 #include <QWidget>
 #include <QElapsedTimer>
+#include <QMutex>
+#include <QMutexLocker>
 #include <atomic>
 #include <functional>
 
@@ -33,6 +35,27 @@ public:
     }
     void resetClock() { clockPos.store(-1); }
 
+    // Held: frames are kept here, not shown (a song file opened in the background while the online
+    // YouTube song still plays; see MainWindow::ytSwapBegin). The last one is shown at the switch.
+    void setHold(bool on)
+    {
+        if (on) {
+            QMutexLocker lock(&heldMx);
+            heldImg = QImage();
+            heldPts.store(-1);
+            lastPts.store(-1);
+            resetClock();
+        }
+        hold.store(on);
+    }
+    bool holding() const { return hold.load(); }
+    qint64 heldTimeUs() const { return heldPts.load(); }
+    QImage heldFrame()
+    {
+        QMutexLocker lock(&heldMx);
+        return heldImg;
+    }
+
     QList<QVideoFrame::PixelFormat> supportedPixelFormats(QAbstractVideoBuffer::HandleType type) const override
     {
         if (type != QAbstractVideoBuffer::NoHandle)
@@ -47,6 +70,19 @@ public:
     {
         if (!frame.isValid())
             return true;
+        if (hold.load()) {
+            QImage img = frame.image();
+            if (img.isNull())
+                return true;
+            if (surfaceFormat().scanLineDirection() == QVideoSurfaceFormat::BottomToTop)
+                img = img.mirrored(false, true);
+            if (img.format() != QImage::Format_RGB32 && img.format() != QImage::Format_ARGB32_Premultiplied)
+                img = std::move(img).convertToFormat(QImage::Format_RGB32);
+            QMutexLocker lock(&heldMx);
+            heldImg = img;
+            heldPts.store(frame.startTime());
+            return true;
+        }
         const qint64 pos = clockPos.load();
         if (pos >= 0 && frame.startTime() >= 0 && clock.isValid()) {
             const qint64 since = clock.elapsed() - clockAt.load();
@@ -80,6 +116,10 @@ public:
 private:
     QElapsedTimer clock;
     std::atomic<qint64> clockPos{-1}, clockAt{0};
+    std::atomic<bool> hold{false};
+    QMutex heldMx;
+    QImage heldImg;
+    std::atomic<qint64> heldPts{-1};
 };
 
 // Shows the karaoke video songs. Paints the frames itself instead of QVideoWidget, whose

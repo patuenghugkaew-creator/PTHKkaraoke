@@ -30,6 +30,9 @@
 #include <QFileInfo>
 #include <algorithm>
 #include <mutex>
+#include <deque>
+#include <condition_variable>
+#include <QElapsedTimer>
 #include <chrono>
 #include <thread>
 #include <cstdint>
@@ -268,9 +271,9 @@ bool MidiSynthesizer::open()
         const bool asioMain = (asioDev >= 0);
         // NONSTOP: a mixer with nothing in it must keep running, not end (an ended mixer never plays again)
         mixer.handle = BASS_Mixer_StreamCreate(sampleRate, 8, (asioMain ? (f | BASS_STREAM_DECODE) : f) | BASS_MIXER_NONSTOP);
-        mixer.eq->setStreamHandle(mixer.handle);
-        mixer.reverb->setStreamHandle(mixer.handle);
-        mixer.chorus->setStreamHandle(mixer.handle);
+        mixer.eq->setStreamHandle(i == 0 && audioSongFx ? 0 : mixer.handle);
+        mixer.reverb->setStreamHandle(i == 0 && audioSongFx ? 0 : mixer.handle);
+        mixer.chorus->setStreamHandle(i == 0 && audioSongFx ? 0 : mixer.handle);
 
         if (!asioMain)
         {
@@ -300,7 +303,7 @@ bool MidiSynthesizer::open()
     // master effects ride on the main output mixer
     if (!mixers.isEmpty())
         for (FX *fx : masterFXs)
-            fx->setStreamHandle(mixers[0].handle);
+            fx->setStreamHandle(audioSongFx && !dynamic_cast<VSTFX *>(fx) ? 0 : mixers[0].handle);
         BASS_CHANNELINFO ci;
         if (BASS_ChannelGetInfo(mixers[0].handle, &ci)) {
             masterChannels = ci.chans;
@@ -965,11 +968,65 @@ void MidiSynthesizer::setLoadAllSoundfont(bool loadAll)
 
 void MidiSynthesizer::preloadFont(HSOUNDFONT sf)
 {
-    static std::mutex oneAtATime;       // one file at a time reads a hard disk fastest
-    sfPreloads.push_back(std::async(std::launch::async, [sf]() {
-        std::lock_guard<std::mutex> lock(oneAtATime);
+    sfPreloads.push_back(diskQueue([sf]() {
         BASS_MIDI_FontLoad(sf, -1, -1);    // kept in memory ("load all"); no compact here, it would unload them again
     }));
+}
+
+namespace {
+// one worker thread, jobs in order (never freed: it may still wait when the program ends)
+struct DiskQueueWorker
+{
+    std::mutex m;
+    std::condition_variable cv;
+    std::deque<std::function<void()>> jobs;
+    DiskQueueWorker()
+    {
+        std::thread([this]() {
+#ifdef _WIN32
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
+            for (;;) {
+                std::function<void()> job;
+                {
+                    std::unique_lock<std::mutex> lock(m);
+                    cv.wait(lock, [this]() { return !jobs.empty(); });
+                    job = std::move(jobs.front());
+                    jobs.pop_front();
+                }
+                job();
+            }
+        }).detach();
+    }
+};
+}
+
+std::future<void> MidiSynthesizer::diskQueue(std::function<void()> work)
+{
+    static DiskQueueWorker *q = new DiskQueueWorker;
+    auto task = std::make_shared<std::packaged_task<void()>>(std::move(work));
+    std::future<void> f = task->get_future();
+    {
+        std::lock_guard<std::mutex> lock(q->m);
+        q->jobs.push_back([task]() { (*task)(); });
+    }
+    q->cv.notify_one();
+    return f;
+}
+
+void MidiSynthesizer::warmFile(const QString &file, std::function<void(qint64 ms)> done)
+{
+    diskQueue([file, done]() {
+        QElapsedTimer t;
+        t.start();
+        QFile f(file);
+        if (!f.open(QIODevice::ReadOnly))
+            return;
+        std::vector<char> buf(4 << 20);
+        while (f.read(buf.data(), qint64(buf.size())) > 0) {}
+        if (done)
+            done(t.elapsed());
+    });
 }
 
 void MidiSynthesizer::waitPreloads()
@@ -2262,6 +2319,22 @@ void MidiSynthesizer::setClearSound(int mode)
     applyClearSound();
 }
 
+// GUI thread, before starting playback. Keep the saved MIDI state and open VST editors.
+void MidiSynthesizer::setAudioSongFx(bool audio)
+{
+    if (audioSongFx.exchange(audio) == audio || mixers.isEmpty()) return;
+    const auto &m = mixers[0];
+    const DWORD h = audio ? 0 : m.handle;
+    m.eq->setStreamHandle(h);
+    m.reverb->setStreamHandle(h);
+    m.chorus->setStreamHandle(h);
+    for (FX *fx : masterFXs) {
+        if (auto vst = dynamic_cast<VSTFX *>(fx)) vst->setAudioBypass(audio);
+        else fx->setStreamHandle(h);
+    }
+    applyClearSound();
+}
+
 void MidiSynthesizer::applyClearSound()
 {
     if (mixers.isEmpty() || !mixers[0].handle)
@@ -2269,7 +2342,7 @@ void MidiSynthesizer::applyClearSound()
     for (DWORD fx : clearFx)
         BASS_ChannelRemoveFX(mixers[0].handle, fx);
     clearFx.clear();
-    if (clearMode == 0)
+    if (audioSongFx || clearMode == 0)
         return;
     const float k = clearMode == 2 ? 1.6f : 1.0f;
     struct Band { int type; float freq, gain, q, slope; };
@@ -2498,6 +2571,10 @@ FX *MidiSynthesizer::addMasterFX(DWORD uid)
     if (fx != nullptr)
     {
         fx->setBypass(false);
+        if (audioSongFx) {
+            if (auto vst = dynamic_cast<VSTFX *>(fx)) vst->setAudioBypass(true);
+            else fx->setStreamHandle(0);
+        }
         masterFXs.append(fx);
     }
     return fx;
@@ -3123,7 +3200,9 @@ void CALLBACK MidiSynthesizer::masterDspCallback(HDSP, DWORD, void *buffer, DWOR
     // the gain the mixer (or the ASIO output) puts on after this DSP: the master volume can boost
     // up to +12 dB, so the limiter's ceiling must count it (with 1.0 the output went past full scale)
     const float outGain = s->synth_volume * FaderTaper::kOutputHeadroom;
-    PTHKCore::processMasterDsp(samples, frames, outGain > 1e-4f ? outGain : 1e-4f);
+    const float gain = outGain > 1e-4f ? outGain : 1e-4f;
+    if (s->audioSongFx.load()) PTHKCore::processAudioLimiter(samples, frames, gain);
+    else PTHKCore::processMasterDsp(samples, frames, gain);
 }
 
 void CALLBACK MidiSynthesizer::songLevelCallback(HDSP, DWORD, void *buffer, DWORD length, void *user)

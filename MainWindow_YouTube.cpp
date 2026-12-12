@@ -159,7 +159,9 @@ void MainWindow::cancelYtFetch()
 // Play a downloaded copy as a video song: the library's entry when it has one, otherwise the YouTube
 // song's own name (not imported here: adding to a large library froze the window for seconds).
 // atMs > 0: from there (switching from the online song), paused if it was.
-void MainWindow::playLocalCopy(const QString &file, qint64 atMs, bool paused)
+// The copy as a video song: its library entry, or only its type and path (the same key the song
+// level is kept under, so a copy measured before the switch is known at the switch)
+Song MainWindow::copySongFor(const QString &file, bool *inLibrary) const
 {
     QString rel = QDir::fromNativeSeparators(file);
     QString base = QDir::fromNativeSeparators(db->videoPath());
@@ -167,16 +169,35 @@ void MainWindow::playLocalCopy(const QString &file, qint64 atMs, bool paused)
         base.chop(1);
     if (rel.startsWith(base, Qt::CaseInsensitive))
         rel = rel.mid(base.length());
+    Song s;
+    const bool found = db->songByPath("VIDEO", rel, &s);
+    if (!found) {
+        s.setSongType("VIDEO");
+        s.setPath(rel);
+    }
+    if (inLibrary)
+        *inLibrary = found;
+    return s;
+}
+
+void MainWindow::setCopySong(const QString &file)
+{
     const int keepKey = playingSong.transpose();    // the online song's key goes on with the copy
-    Song found;
-    if (db->songByPath("VIDEO", rel, &found)) {
-        playingSong = found;
+    bool found = false;
+    Song copy = copySongFor(file, &found);      // (Song's getters are not const)
+    if (found) {
+        playingSong = copy;
     } else {
         playingSong.setSongType("VIDEO");
-        playingSong.setPath(rel);
+        playingSong.setPath(copy.path());
     }
     if (keepKey != 0)
         playingSong.setTranspose(keepKey);
+}
+
+void MainWindow::playLocalCopy(const QString &file, qint64 atMs, bool paused)
+{
+    setCopySong(file);
     const QString path = playingSong.path();
     playVideo(file);
     if (atMs <= 1000 && !paused)
@@ -439,8 +460,10 @@ void MainWindow::ytCopyReady(const QString &id, const QString &file)
         // off). The AI separates the copy from where the song is; ytCopyPendingTick moves playing to
         // the copy once the cut is on and the AI is ready there.
         ytCopyPending = file;
+        Song copy = copySongFor(file);
+        measureSongFile(&copy);                 // its loudness known by the switch (in the background)
         ensureAiStems();
-        aiStems->setFocus(file, ui->sliderPosition->value() / 1000.0);
+        aiStems->setFocus(file, ytHeardMs() / 1000.0);   // where it will take over (the AI is seconds late)
         ytCopyPendingTick();
         return;
     }
@@ -493,15 +516,23 @@ void MainWindow::ytCopyPendingTick()
         ytCopyPending.clear();
         return;
     }
-    const qint64 at = ui->sliderPosition->value();
+    // the place heard, not the browser's: with the live AI the sound is ~6 s late, and the copy
+    // started at the browser's place skipped those seconds (2026-12-12 13:36)
+    const qint64 at = ytHeardMs();
     if (aiStems)
         aiStems->setFocus(ytCopyPending, at / 1000.0);
     if (!ui->chMix->isMuteVoice() || keepIdleVocal() || !ytCopyAiReadyAt(at, nullptr))
         return;
     // the cut is wanted and the AI is ready here: on from the copy, cut from the first moment
+    const bool paused = ytPlayer && ytPlayer->isPaused();
+    if (!ytSwapFile.isEmpty())
+        return;                                 // being opened in the background
+    if (!paused && ytSwapTries == 0) {
+        ytSwapBegin(ytCopyPending);             // no break (falls back to the lines below)
+        return;
+    }
     const QString file = ytCopyPending;
     ytCopyPending.clear();
-    const bool paused = ytPlayer && ytPlayer->isPaused();
     uiLog(QString("YouTube: on from the copy at %1 ms with the AI cut").arg(at));
     stop();
     playLocalCopy(file, at, paused);
@@ -511,10 +542,238 @@ void MainWindow::ytCopyPendingTick()
 #endif
 }
 
+// The online song's place now: its last report (4 a second) and the time since
+qint64 MainWindow::ytNowMs() const
+{
+#ifdef PTHK_WEBENGINE
+    if (ytPosClock.isValid() && ytPlayer && !ytPlayer->isPaused())
+        return ytPosMs + qMin<qint64>(ytPosClock.elapsed(), 1000);
+#endif
+    return ytPosMs;
+}
+
+qint64 MainWindow::ytHeardMs()
+{
+    qint64 late = 0;
+#ifdef KM_HAVE_PROCLOOP
+    if (ytAudioLive())
+        late = qint64(ytAudio->lateSeconds() * 1000.0);
+#endif
+    return qMax<qint64>(0, ytNowMs() - late);
+}
+
+// The copy is opened in the background and plays there, muted and its picture held; it is put at the
+// online song's place, and when the two run together the change-over is made (ytSwapFinish).
+// (A paused player neither took the jump nor gave a picture: 2026-12-12 the copy started at 0.)
+void MainWindow::ytSwapBegin(const QString &file)
+{
+#ifdef PTHK_WEBENGINE
+    ytSwapFile = file;
+    ytSwapClock.start();
+    ytSwapSeeked = false;
+    ytSwapAt = 0;
+    if (!ytSwapTimer) {
+        ytSwapTimer = new QTimer(this);
+        ytSwapTimer->setTimerType(Qt::PreciseTimer);
+        ytSwapTimer->setInterval(10);
+        connect(ytSwapTimer, &QTimer::timeout, this, [this]() { ytSwapTick(); });
+    }
+    QElapsedTimer t;
+    t.start();
+    videoWidget->frameSurface()->setHold(true);
+    videoPlayer->setMuted(true);
+    videoPlayer->setVolume(0);
+    videoPlayer->setMedia(QUrl::fromLocalFile(file));
+    const qint64 tMedia = t.restart();
+    videoPlayer->play();                        // in the background: nothing of it is seen or heard yet
+    ytSwapTimer->start();
+    uiLog(QString("YouTube: opening the copy in the background (online at %1 ms; open %2 ms, play %3 ms)")
+          .arg(ytNowMs()).arg(tMedia).arg(t.elapsed()));
+#else
+    Q_UNUSED(file);
+#endif
+}
+
+// the copy to the place heard now, ahead by what the player's jump takes (it plays on meanwhile)
+void MainWindow::ytSwapSeek()
+{
+    ytSwapAt = ytHeardMs() + ytSwapLeadMs;
+    videoPlayer->setPosition(ytSwapAt);
+    ytSwapSeeked = true;
+    ytSwapSeekClock.start();
+    ++ytSwapTries;
+}
+
+void MainWindow::ytSwapTick()
+{
+#ifdef PTHK_WEBENGINE
+    if (ytSwapFile.isEmpty()) {
+        ytSwapTimer->stop();
+        return;
+    }
+    if (!ytActive || (ytPlayer && ytPlayer->isPaused())) {
+        uiLog("YouTube: switch to the copy put off (paused / stopped)");
+        ytSwapCancel();                         // paused: ytCopyPendingTick goes on from the copy as before
+        return;
+    }
+    if (ytSwapClock.elapsed() > 8000) {
+        uiLog(QString("YouTube: the copy did not line up in time (copy %1 ms, online %2 ms), switches with a break")
+              .arg(videoPlayer->position()).arg(ytNowMs()));
+        ytSwapTries = 99;
+        ytSwapCancel();
+        return;
+    }
+    if (!videoPlayer->isSeekable() || videoPlayer->state() != QMediaPlayer::PlayingState)
+        return;
+    if (!ytSwapSeeked) {
+        ytSwapSeek();
+        return;
+    }
+    if (ytSwapSeekClock.elapsed() < 500)
+        return;                                 // the jump being made
+    const qint64 now = ytHeardMs(), copy = videoPlayer->position();
+    const qint64 held = videoWidget->frameSurface()->heldTimeUs() / 1000;
+    if (held < copy - 400 || held > copy + 400)
+        return;                                 // its pictures from there not coming yet
+    const qint64 lead = copy - now;
+    if (std::abs(lead) > 2000) {                // the jump was not taken (asked too early): again
+        uiLog(QString("YouTube: the copy did not jump (%1 ms off), put again").arg(lead));
+        --ytSwapTries;
+        ytSwapSeek();
+        return;
+    }
+    // The player plays on while it jumps, so the copy lands off by "lead - what the jump took":
+    // the next jump asks for that much less (a fixed +300 ms left it ~220 ms ahead every time).
+    ytSwapLeadMs = qBound<qint64>(-300, ytSwapLeadMs - lead, 600);
+    if (std::abs(lead) > 40 && ytSwapTries < 5) {
+        uiLog(QString("YouTube: the copy is %1 ms off the sound heard, put again (jump ahead now %2 ms)")
+              .arg(lead).arg(ytSwapLeadMs));
+        ytSwapSeek();
+        return;
+    }
+    if (std::abs(lead) > 150) {                 // it plays on as far off: waiting does not help
+        uiLog(QString("YouTube: the copy stays %1 ms off, switches with a break").arg(lead));
+        ytSwapTries = 99;
+        ytSwapCancel();
+        return;
+    }
+    ytSwapFinish();
+#endif
+}
+
+// The change-over: the online song's sound fades out as the copy's fades in, the picture changes
+// at the same moment (the copy's frame at that place is shown at once)
+void MainWindow::ytSwapFinish()
+{
+#ifdef PTHK_WEBENGINE
+    const QString file = ytSwapFile;
+    ytSwapFile.clear();
+    ytSwapTimer->stop();
+    const qint64 online = ytHeardMs();          // (logged: "online at" = the place heard)
+    const qint64 opened = ytSwapClock.elapsed();
+
+    // the online player out (the YouTube part of stop(); its sound fades below)
+    ytCopyPending.clear();
+    ytFetchOnline = false;
+    ytActive = false;
+    ytMirrorTimer->stop();
+    finishSongLevel();
+
+    // the copy in, at the place it waits
+    setCopySong(file);
+    videoActive = true;
+    mediaIsAudio = false;
+    updateAiStemsBackground();
+    lyrWidget->hide();
+    if (secondLyr != nullptr)
+        secondLyr->hide();
+    const QImage first = videoWidget->frameSurface()->heldFrame();
+    videoWidget->newSong();
+    videoWidget->frameSurface()->setHold(false);
+    if (!first.isNull())
+        videoWidget->setFrame(first);           // its picture at once (the player's next frames follow)
+    const bool bassAudio = startVideoAudioStream(file);
+    if (!bassAudio) {
+        videoPlayer->setMuted(false);
+        videoPlayer->setVolume(effectiveVolume());
+    }
+    if (videoPlayer->duration() > 0) {
+        ui->sliderPosition->setMaximum(int(videoPlayer->duration()));
+        onPlayerDurationMSChanged(videoPlayer->duration());
+    }
+    startSongLevel(true);                       // the online song's level goes on (no step at the switch)
+    measureCutStems();                          // the copy's AI stems already whole: its cut sound's level
+    ytSwapFading = true;                       // applyVolume leaves the online sound alone meanwhile
+    applyVolume();
+    if (bassAudio) {
+        float to = 1.0f;
+        BASS_ChannelGetAttribute(videoAudioTempo, BASS_ATTRIB_VOL, &to);
+        BASS_ChannelSetAttribute(videoAudioTempo, BASS_ATTRIB_VOL, 0.0f);
+        // The copy plays already: its sound starts now, where its picture is. Waiting for the next
+        // position report (as a song starting from the top does) left a gap after the online sound
+        // faded out: a UI stall right after the switch held it ~130 ms (2026-12-12 13:43).
+        const qint64 p = videoPlayer->position();
+        BASS_Mixer_ChannelSetPosition(videoAudioTempo,
+            BASS_ChannelSeconds2Bytes(videoAudioTempo, p / 1000.0), BASS_POS_BYTE);
+        BASS_Mixer_ChannelFlags(videoAudioTempo, 0, BASS_MIXER_CHAN_PAUSE);
+        BASS_ChannelSlideAttribute(videoAudioTempo, BASS_ATTRIB_VOL, to, 60);
+    }
+    videoPlayer->play();                        // the sound starts with it (positionChanged)
+#ifdef KM_HAVE_PROCLOOP
+    if (ytAudioLive())
+        ytAudio->fadeVolume(0.0f, 60);
+    else
+#endif
+        ytPlayer->setVolume(0);
+    // after the fade: the online player stopped, its sound path ready for the next clip
+    QTimer::singleShot(90, this, [this]() {
+        ytSwapFading = false;
+        if (ytActive)
+            return;                             // a new YouTube song already
+        ytPlayer->stopVideo();
+        ytPlayer->hide();
+#ifdef KM_HAVE_PROCLOOP
+        if (ytAudio) {
+            ytAudio->setInputOpen(false);       // reopened when the next clip really plays
+            if (ytAudio->aiMode() && aiEngine)
+                aiEngine->reset();
+            if (ytAudio->running())
+                ytAudio->fadeVolume(float(fadeGain) * (float(effectiveVolume()) / 100.0f), 0);
+        }
+        ytInputGateOpen = false;
+        delayedFrames.clear();
+#endif
+    });
+    uiLog(QString("YouTube: on from the copy at %1 ms with the AI cut, no break (online at %2 ms, lined up in %3 ms, %4 jumps, picture %5)")
+          .arg(videoPlayer->position()).arg(online).arg(opened).arg(ytSwapTries).arg(first.isNull() ? "not held" : "held"));
+    ui->detail->setDetail(tr("ตัดเสียงร้องด้วย AI แล้ว"), tr("เล่นต่อจากไฟล์ในเครื่อง"));
+    ui->detail->show();
+    detailTimer->start(4000);
+#endif
+}
+
+// No switch going on any more: the copy opened in the background is closed
+void MainWindow::ytSwapCancel()
+{
+    if (ytSwapFile.isEmpty())
+        return;
+    ytSwapFile.clear();
+    if (ytSwapTimer)
+        ytSwapTimer->stop();
+    videoWidget->frameSurface()->setHold(false);
+    if (!videoActive) {
+        videoPlayer->stop();
+        videoPlayer->setMedia(QMediaContent());
+    }
+}
+
 // YouTube songs play online with YouTube's own embedded player, in place of the video
 void MainWindow::playYouTube()
 {
     ytAiOffSong = false;
+    ytSwapTries = 0;            // a switch to its copy without a break: new tries for this song
+    ytPosMs = 0;
+    ytPosClock.invalidate();
     if (playYouTubeDownloaded())
         return;
 #ifdef PTHK_WEBENGINE
@@ -527,6 +786,18 @@ void MainWindow::playYouTube()
         ytMirrorTimer->setTimerType(Qt::PreciseTimer);
         ytMirrorTimer->setInterval(33); // 30 FPS matches YouTube native frame rate for judder-free playback
         connect(ytMirrorTimer, &QTimer::timeout, this, [this]() {
+#ifdef KM_HAVE_PROCLOOP
+            {   // the browser came up at its full level (a new clip's session): down again at once,
+                // not only when the clip's position moves (a stuck clip never moved: loud buzz)
+                static QElapsedTimer quietAgain;
+                if (ytAudio && ytAudio->takeTooLoud() && (!quietAgain.isValid() || quietAgain.elapsed() > 100)) {
+                    if (!quietAgain.isValid() || quietAgain.elapsed() > 2000)
+                        uiLog("YouTube: the browser came up at its full level: turned down again, its sound left out meanwhile");
+                    quietAgain.start();
+                    ytAudio->keepQuiet();
+                }
+            }
+#endif
             if (!ytActive || !ytPlayer || !ytPlayer->isVisible() || !ytPlayer->isStarted())
                 return;
 #ifdef KM_HAVE_PROCLOOP
@@ -721,6 +992,8 @@ void MainWindow::playYouTube()
         connect(ytPlayer, &YouTubePlayer::positionChanged, this, [this](qint64 p) {
             if (!ytActive)
                 return;
+            ytPosMs = p;
+            ytPosClock.restart();
             if (!ui->sliderPosition->isSliderDown())
                 ui->sliderPosition->setValue(int(p));
             onPlayerPositionMSChanged(p);

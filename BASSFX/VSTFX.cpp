@@ -202,7 +202,13 @@ void VSTFX::setBypass(bool b)
     if (!live())
         return;
 
-    bv::SetBypass(fx, b);
+    bv::SetBypass(fx, b || audioBypass);
+}
+
+void VSTFX::setAudioBypass(bool b)
+{
+    audioBypass = b;
+    if (live()) bv::SetBypass(fx, b || isBypass());
 }
 
 void VSTFX::reset()
