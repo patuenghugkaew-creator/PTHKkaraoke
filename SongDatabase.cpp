@@ -44,6 +44,8 @@ SongDatabase::SongDatabase()
     }
 
     db = QSqlDatabase::addDatabase("QSQLITE");
+    // Share fillCache pages with the lyrics reader, not Qt objects or connections.
+    db.setConnectOptions("QSQLITE_ENABLE_SHARED_CACHE");
     db.setDatabaseName(Config::DATABASE_FILE_PATH);
 
     if (db.open()) {
@@ -1299,16 +1301,34 @@ bool SongDatabase::showRows(const QVector<qint64> &rows, const QString &text, in
 }
 
 
-QVector<qint64> SongDatabase::rowsForKeys(const QString &dbFile, const QVector<QPair<QString, QString>> &keys)
+static QString byAllSql();
+static void bindByAll(QSqlQuery &q, const QString &s);
+
+QVector<qint64> SongDatabase::rowsForKeys(const QString &dbFile, const QVector<QPair<QString, QString>> &keys,
+                                         const QString &exactText, QVector<qint64> &names)
 {
     QVector<qint64> out;
+    if (keys.isEmpty()) return out;
     const QString conn = "rowsforkeys-" + QUuid::createUuid().toString();
     {
         QSqlDatabase d = QSqlDatabase::addDatabase("QSQLITE", conn);
         d.setDatabaseName(dbFile);
-        d.setConnectOptions("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=3000");
+        d.setConnectOptions("QSQLITE_OPEN_READONLY;QSQLITE_ENABLE_SHARED_CACHE;QSQLITE_BUSY_TIMEOUT=3000");
         if (d.open()) {
+            // These transient IDs are reloaded on selection. Do not hold a table read
+            // lock across a song import or a queue update in the main connection.
+            d.exec("PRAGMA read_uncommitted=1");
             out = rowsForOn(d, keys);
+            if (!out.isEmpty() && !exactText.isEmpty()) {
+                // Avoid fetching lyrics and paths for the 300 rows used only for deduplication.
+                QSqlQuery q(d);
+                q.setForwardOnly(true);
+                q.prepare(byAllSql().replace("SELECT * FROM songs", "SELECT rowid AS rid FROM songs") + " LIMIT 300");
+                bindByAll(q, exactText);
+                if (q.exec())
+                    while (names.size() < 300 && q.next())
+                        names.append(q.value(0).toLongLong());
+            }
             d.close();
         }
     }
@@ -1437,6 +1457,9 @@ void SongDatabase::fillCache()
     const qint64 want = qBound<qint64>(8192, kb + kb / 4, 512 * 1024);
     QSqlQuery q(db);
     q.exec(QString("PRAGMA cache_size = -%1").arg(want));
+    // Warm both the preference table and its lookup index before the first song.
+    if (q.exec("SELECT count(loudness) FROM song_prefs NOT INDEXED")) q.next();
+    if (q.exec("SELECT count(*) FROM song_prefs WHERE songtype >= ''")) q.next();
     // (path comes after the long lyrics column: left out, its overflow pages are not needed)
     for (const char *sql : { "SELECT count(*) FROM songs WHERE (id || name || artist || songtype) LIKE '%\x01%'",
                              "SELECT count(*) FROM songs INDEXED BY id_idx WHERE id > ''",
@@ -1583,6 +1606,7 @@ QVector<SongDatabase::ResultRow> SongDatabase::resultWindow(int from, int count)
     // came back). LIMIT alone is right; the first `from` rows are skipped here, and the count is
     // kept here too.
     QSqlQuery q(db);
+    sql.replace("SELECT * FROM songs", "SELECT id,name,artist,keyname,tempo,songtype FROM songs");
     q.prepare(sql + QString(" LIMIT %1").arg(from + count));
     bindSearch(q, searchType, _searchText);
     if (q.exec()) {
@@ -1591,25 +1615,6 @@ QVector<SongDatabase::ResultRow> SongDatabase::resultWindow(int from, int count)
             if (i++ >= from)
                 take(q);
     }
-    return out;
-}
-
-QVector<qint64> SongDatabase::currentRows(int max)
-{
-    if (fuzzyMode)
-        return fuzzyRows.mid(0, max);
-    QVector<qint64> out;
-    if (!lastFound)
-        return out;
-    if (searchType != SearchType::ByAll)
-        return out;                         // (only "ทั้งหมด" puts the lyrics after its songs)
-    QSqlQuery q(db);
-    q.prepare(QString(byAllSql()).replace("SELECT * FROM songs", "SELECT rowid AS rid, * FROM songs")
-              + QString(" LIMIT %1").arg(max));
-    bindSearch(q, searchType, _searchText);
-    if (q.exec())
-        while (q.next() && out.size() < max)    // (the count kept here as well: see resultWindow)
-            out.append(q.value(0).toLongLong());
     return out;
 }
 

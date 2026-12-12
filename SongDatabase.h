@@ -112,12 +112,13 @@ public:
     // through it. lyricsFrom: where the songs found by their lyrics begin (-1: none / all of them)
     bool showRows(const QVector<qint64> &rows, const QString &text, int pos = 0, int lyricsFrom = -1);
     int lyricsFrom() const { return listMode ? lyricsStart : -1; }
-    // the songs of the search shown now, as rows (to put more after them), at most `max`
-    QVector<qint64> currentRows(int max = 300);
+    // Snapshot only in-memory results. Exact matches are looked up on the lyrics worker.
+    QVector<qint64> cachedRows() const { return fuzzyMode ? fuzzyRows.mid(0, 300) : QVector<qint64>(); }
     // the songs of these (songtype, path), NCN first, by name
     QVector<qint64> rowsFor(const QVector<QPair<QString, QString>> &keys);
     // the same on any thread, with its own connection to the song database file
-    static QVector<qint64> rowsForKeys(const QString &dbFile, const QVector<QPair<QString, QString>> &keys);
+    static QVector<qint64> rowsForKeys(const QString &dbFile, const QVector<QPair<QString, QString>> &keys,
+                                       const QString &exactText, QVector<qint64> &names);
     static QVector<qint64> rowsForOn(QSqlDatabase &db, const QVector<QPair<QString, QString>> &keys);
     QVector<qint64> rowsByTempo(int bpm, int within = 5);
     int resultCount() const { return fuzzyMode ? fuzzyRows.size() : -1; }

@@ -969,7 +969,15 @@ void MidiSynthesizer::setLoadAllSoundfont(bool loadAll)
 void MidiSynthesizer::preloadFont(HSOUNDFONT sf)
 {
     sfPreloads.push_back(diskQueue([sf]() {
-        BASS_MIDI_FontLoad(sf, -1, -1);    // kept in memory ("load all"); no compact here, it would unload them again
+        // Only prefetch at background I/O priority. Restore it before the next diskQueue job.
+#ifdef _WIN32
+        HANDLE thread = GetCurrentThread();
+        const bool background = SetThreadPriority(thread, THREAD_MODE_BACKGROUND_BEGIN) != FALSE;
+#endif
+        BASS_MIDI_FontLoad(sf, -1, -1);
+#ifdef _WIN32
+        if (background) SetThreadPriority(thread, THREAD_MODE_BACKGROUND_END);
+#endif
     }));
 }
 

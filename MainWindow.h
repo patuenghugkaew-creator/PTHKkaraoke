@@ -457,7 +457,7 @@ private:
     void updateSearchResults();
     void startLyricsIndex();
     void searchLyricsLater(const QString &text, bool quiet = false);
-    void onLyricsFound(const QString &text, const QVector<qint64> &rows, qint64 ms);
+    void onLyricsFound(const QString &text, const QVector<qint64> &rows, const QVector<qint64> &names, qint64 ms);
     void showSearchMessage(const QString &msg);
     QString lyricsDbPath() const;
     class AudioBandMeter *audioMeter = nullptr;  // audio songs' levels for the synth mixer       // fills SIB lyrics preview / tempo in the background

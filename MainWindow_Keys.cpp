@@ -811,19 +811,24 @@ void MainWindow::searchLyricsLater(const QString &text, bool quiet)
             const int gen = ++lyricsSearchGen;
             const QString t = lyricsSearchText, file = lyricsDbPath(), songsFile = db->database()->databaseName();
             QPointer<MainWindow> self(this);
-            lyricsPool->start([self, gen, t, file, songsFile]() {
+            const bool merge = db->currentSearchType() == SearchType::ByAll && db->lastSearchFound();
+            const auto cached = merge ? db->cachedRows() : QVector<qint64>();
+            const QString exact = merge && cached.isEmpty() ? db->searchText() : QString();
+            lyricsPool->clear(); // discard queued work for previous keystrokes
+            lyricsPool->start([self, gen, t, file, songsFile, cached, exact]() {
                 QElapsedTimer clock;
                 clock.start();
                 auto keys = LyricsIndex::find(file, t);
                 if (keys.isEmpty() && t.contains(QRegExp("[A-Za-z]")))
                     keys = LyricsIndex::find(file, SongDatabase::kedmaneeToThai(t));
                 // the songs of those lyrics, here too: hundreds of them took a third of a second on screen
-                const QVector<qint64> rows = SongDatabase::rowsForKeys(songsFile, keys);
+                auto names = cached;
+                const QVector<qint64> rows = SongDatabase::rowsForKeys(songsFile, keys, exact, names);
                 const qint64 ms = clock.elapsed();
-                QMetaObject::invokeMethod(qApp, [self, gen, t, rows, ms]() {
+                QMetaObject::invokeMethod(qApp, [self, gen, t, rows, names, ms]() {
                     if (!self || gen != self->lyricsSearchGen)
                         return;                     // typed on since: a newer search is coming
-                    self->onLyricsFound(t, rows, ms);
+                    self->onLyricsFound(t, rows, names, ms);
                 }, Qt::QueuedConnection);
             });
         });
@@ -831,7 +836,7 @@ void MainWindow::searchLyricsLater(const QString &text, bool quiet)
     lyricsSearchTimer->start();
 }
 
-void MainWindow::onLyricsFound(const QString &text, const QVector<qint64> &rows, qint64 ms)
+void MainWindow::onLyricsFound(const QString &text, const QVector<qint64> &rows, const QVector<qint64> &names, qint64 ms)
 {
     uiLog(QString("lyrics search \"%1\": %2 songs in %3 ms").arg(text).arg(rows.size()).arg(ms));
     if (!ui->frameSearch->isVisible())
@@ -841,8 +846,9 @@ void MainWindow::onLyricsFound(const QString &text, const QVector<qint64> &rows,
         // songs whose lyrics have the text, each song once. The song picked so far stays picked.
         const bool found = db->lastSearchFound();
         const bool approx = db->isFuzzyResult();
-        const QVector<qint64> names = found ? db->currentRows(300) : QVector<qint64>();
         const int pos = found ? db->resultIndex() : 0;
+        if (found && (rows.isEmpty() || pos >= names.size()))
+            return; // never replace a selection we could not preserve
         QVector<qint64> merged = names;
         QSet<qint64> seen(names.begin(), names.end());
         for (const qint64 r : rows)
