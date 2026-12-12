@@ -1,4 +1,5 @@
 #include "InstCh.h"
+#include <QApplication>
 #include "ui_InstCh.h"
 
 #include "VSTLabel.h"
@@ -515,8 +516,49 @@ void InstCh::peak(int v)
 
 void InstCh::mouseDoubleClickEvent(QMouseEvent *event)
 {
+    // a double click is not a click: drop the waiting one and the release that follows
+    setProperty("clickPending", false);
+    setProperty("skipRelease", true);
     if (event->button() == Qt::LeftButton && ui->lbImage->underMouse())
         emit imageDoubleClicked(instType);
+}
+
+// keep the press on the picture / name here (the window would take it to move itself), so the release comes here too
+void InstCh::mousePressEvent(QMouseEvent *event)
+{
+    const QPoint g = event->globalPos();
+    if (event->button() == Qt::LeftButton
+            && (ui->lbImage->rect().contains(ui->lbImage->mapFromGlobal(g))
+                || ui->lbName->rect().contains(ui->lbName->mapFromGlobal(g)))) {
+        event->accept();
+        return;
+    }
+    QWidget::mousePressEvent(event);
+}
+
+// One click on the instrument picture or name = solo this one only (the mixer window decides).
+// Waits the double-click time first, so a double click (VSTi window) does not solo.
+void InstCh::mouseReleaseEvent(QMouseEvent *event)
+{
+    QWidget::mouseReleaseEvent(event);
+    if (property("skipRelease").toBool()) {
+        setProperty("skipRelease", false);
+        return;
+    }
+    if (event->button() != Qt::LeftButton)
+        return;
+    const QPoint g = event->globalPos();
+    const bool onImage = ui->lbImage->rect().contains(ui->lbImage->mapFromGlobal(g));
+    const bool onName = ui->lbName->rect().contains(ui->lbName->mapFromGlobal(g));
+    if (!onImage && !onName)
+        return;
+    setProperty("clickPending", true);
+    QTimer::singleShot(QApplication::doubleClickInterval(), this, [this]() {
+        if (!property("clickPending").toBool())
+            return;
+        setProperty("clickPending", false);
+        emit imageClicked(instType);
+    });
 }
 
 void InstCh::onBtnMuteClicked()

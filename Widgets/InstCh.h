@@ -62,10 +62,13 @@ signals:
     void fxDoubleClicked(InstrumentType type, int fxIndex);
 
     void imageDoubleClicked(InstrumentType type);
+    void imageClicked(InstrumentType type);   // one click on the picture / name (after the double-click time)
     void imageMenuRequested(InstrumentType type, const QPoint &globalPos);   // right click on the instrument icon
 
 protected:
     void mouseDoubleClickEvent(QMouseEvent *event);
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
     bool eventFilter(QObject *obj, QEvent *e) override;
     void changeEvent(QEvent *e) override;
 

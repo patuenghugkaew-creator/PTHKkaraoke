@@ -2339,6 +2339,29 @@ void SynthMixerDialog::setChInstDetails()
 
         connect(ich, SIGNAL(imageDoubleClicked(InstrumentType)),
                 this, SLOT(showVSTiDialog(InstrumentType)));
+        // click the picture / name: hear this instrument alone; click it again: everything back
+        connect(ich, &InstCh::imageClicked, this, [this](InstrumentType ty) {
+            if (audioMode && isAudioStrip(ty))
+                return;                                 // no solo in a finished mix
+            auto inGroup = [&](InstrumentType k) {      // ty itself, or a member of bus ty
+                return k == ty || (isBusType(ty)
+                    && synth->instrument(k).bus == static_cast<int>(ty) - synth->HANDLE_MIDI_COUNT);
+            };
+            bool aloneNow = synth->isSolo(ty);
+            for (InstrumentType k : chInstMap.keys())
+                if (synth->isSolo(k) && !inGroup(k))
+                    aloneNow = false;
+            if (!aloneNow) {                            // solo the new one first: no burst of the full mix
+                chInstMap[ty]->setSoloButton(true);
+                setSolo(ty, true);                      // a bus also solos its members
+            }
+            for (InstrumentType k : chInstMap.keys()) {
+                if (synth->isSolo(k) && (aloneNow || !inGroup(k))) {
+                    synth->setSolo(k, false);
+                    chInstMap[k]->setSoloButton(false);
+                }
+            }
+        });
         connect(ich, &InstCh::imageMenuRequested, this,
                 [this](InstrumentType ty, const QPoint &p) { showSoundfontMenu(ty, p); });
     }
