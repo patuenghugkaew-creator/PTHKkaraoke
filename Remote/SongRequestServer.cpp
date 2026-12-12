@@ -415,9 +415,8 @@ void SongRequestServer::searchYouTube(const QString &text, Done done)
                           { "msg", QString::fromUtf8("ยังค้นจาก YouTube ไม่ได้ (เจ้าของต้องเปิดค้นหา YouTube ในโปรแกรมครั้งแรกก่อน)") } });
         return;
     }
-    QString q = text;
-    if (!q.contains(QString::fromUtf8("คาราโอเกะ")) && !q.contains("karaoke", Qt::CaseInsensitive))
-        q += QString::fromUtf8(" คาราโอเกะ");
+    // every kind of clip, as typed (no "karaoke" added: the owner wants any song; the AI cut removes the voice)
+    const QString q = text;
     QProcess *p = new QProcess(this);
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert("PYTHONIOENCODING", "utf-8");
