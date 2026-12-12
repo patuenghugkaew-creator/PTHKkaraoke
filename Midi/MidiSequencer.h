@@ -134,6 +134,8 @@ protected:
 private:
     int eventIndexFromTick(int tick);
     quint16 playMedleyTransitionFill(); // returns mask of channels the bridge used
+    // takes the asked speed (_midiSpeedTemp) without moving the song position; caller holds _mutex
+    void applyPendingSpeed(uint32_t prevTick, uint32_t nextTick);
 
 private:
     MidiFile *_midi;

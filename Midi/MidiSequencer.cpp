@@ -592,6 +592,27 @@ void MidiSequencer::setBpmSpeed(int sp)
     emit bpmChanged(newBpm);
 }
 
+// The thread is waiting between the event at prevTick (played) and the one at nextTick. Keep the
+// share of that gap already waited, at the new speed. (Anchoring at prevTick threw the waited time
+// away: every speed press stalled the song by up to one note gap, "กระตุก", 2026-12-12.)
+void MidiSequencer::applyPendingSpeed(uint32_t prevTick, uint32_t nextTick)
+{
+    const int oldSp = _midiSpeed;
+    const int newSp = _midiSpeedTemp;
+    _midiChangeBpmSpeed = false;
+    if (nextTick < prevTick)
+        nextTick = prevTick;
+    const double nowMs = double(_startPlayTime) + _eTimer->nsecsElapsed() / 1000000.0;
+    const double o0 = _midi->timeFromTick(prevTick, oldSp) * 1000.0;
+    const double o1 = _midi->timeFromTick(nextTick, oldSp) * 1000.0;
+    const double frac = o1 > o0 ? qBound(0.0, (nowMs - o0) / (o1 - o0), 1.0) : 0.0;
+    _midiSpeed = newSp;
+    const double n0 = _midi->timeFromTick(prevTick, newSp) * 1000.0;
+    const double n1 = _midi->timeFromTick(nextTick, newSp) * 1000.0;
+    _startPlayTime = long(n0 + frac * (n1 - n0));
+    _eTimer->restart();
+}
+
 void MidiSequencer::setSingleTempo(bool single)
 {
     _mutex.lock();
@@ -1526,13 +1547,10 @@ void MidiSequencer::run()
                 _mutex.lock();
                 while (_playing) {
                     if (_midiChangeBpmSpeed) {
-                        _midiSpeed = _midiSpeedTemp;
-                        _midiChangeBpmSpeed = false;
                         const uint32_t anchorTick = (i > 0 && i - 1 < _midi->events().size())
                             ? _midi->events()[i - 1]->tick()
                             : uint32_t(qMax(0, _positionTick));
-                        _startPlayTime = long(_midi->timeFromTick(anchorTick, _midiSpeed) * 1000);
-                        _eTimer->restart();
+                        applyPendingSpeed(anchorTick, _endTick > 0 ? uint32_t(_endTick) : anchorTick);
                     }
                     if (_endEvent == nullptr || _endTick <= 0)
                         break;
@@ -1655,11 +1673,8 @@ void MidiSequencer::run()
             uint32_t tick = _midi->events()[i]->tick();
 
             if (_midiChangeBpmSpeed) {
-                _midiSpeed = _midiSpeedTemp;
-                _midiChangeBpmSpeed = false;
                 const uint32_t anchorTick = (i > 0) ? _midi->events()[i - 1]->tick() : uint32_t(qMax(0, _positionTick));
-                _startPlayTime = long(_midi->timeFromTick(anchorTick, _midiSpeed) * 1000);
-                _eTimer->restart();
+                applyPendingSpeed(anchorTick, tick);
             }
 
             bool restartEvent = false;
