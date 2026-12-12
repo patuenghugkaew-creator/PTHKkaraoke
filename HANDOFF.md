@@ -227,5 +227,5 @@
 - คลังเพลงจริง: NCN `D:\eXtreme Karaoke 2026\Songs\MIDI\NCN`, EMK `...\MIDI\EMK`, SIB `D:\REA\SIBSIB KARAOKE\SONG\MIDI\SIB`
 - ไฟล์ชั่วคราวและโปรแกรมทดสอบ ให้ทำนอกโฟลเดอร์โปรเจกต์
 - **เครื่องมือหาจุดค้าง `D:\REA\PTHK-Tools\diag\`** (2026-12-12): `hangstack.exe <pid> <วินาที> "srv*;D:\REA\PTHK-Build\build-mixer\release"` จับสแต็กเธรดหน้าจอทุกครั้งที่หน้าต่างไม่ตอบ (SendMessageTimeout) ใช้ PDB ของ build ล่าสุด (exe ใน E: ต้องตรงกับ build) `probe.exe <ไฟล์> <รอบ> <ห่างวินาที>` อ่าน 4 KB ไม่ผ่านแคช วัดว่าดิสก์หลับไหม คู่กับ `ui-timing.log` (มี `debug-logs.txt` ข้าง exe): "UI stall N ms [สถานะ]" = หน้าจอค้าง N ms จบที่เวลานั้น
-- **งานวันที่ 2026-12-12 อยู่ใน branch `fix/usb-drive-and-yt-audio`** (commit 841f68a รวมงาน Codex 22 ไฟล์ + แก้ไดรฟ์ USB / เสียง YouTube) `main` ยังอยู่ที่ 61f5d59 (ล้ำ origin 2 commit ยังไม่ push) เมื่อเจ้าของทดสอบผ่านแล้วค่อย merge เข้า main ก่อนทำตัวติดตั้ง
+- **งานวันที่ 2026-12-12 รวมเข้า `main` แล้ว (cb89ddb, push ขึ้น GitHub 12 ธ.ค. หลังเจ้าของทดสอบ)** branch `fix/usb-drive-and-yt-audio` ยังอยู่บน GitHub ชี้ commit เดียวกัน งานต่อไปทำบน `main` หรือ branch ใหม่จาก `main` ยังไม่ได้ทำตัวติดตั้ง
 - ไฟล์ชั่วคราวและโปรแกรมทดสอบ ให้ทำนอกโฟลเดอร์โปรเจกต์
