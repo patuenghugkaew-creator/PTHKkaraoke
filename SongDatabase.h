@@ -5,6 +5,7 @@
 
 #include <QObject>
 #include <QSqlDatabase>
+#include <atomic>
 #include <QPair>
 #include <QSet>
 #include <QMap>
@@ -56,6 +57,7 @@ public:
     QSet<QString> songNameArtistKeys();
     // song files already in the database ("/Song/Z/Za83.mid", lower case), for big imports
     QSet<QString> songPaths(const QString &type);
+    quint64 batchRevision() const { return revision.load(); }
     void beginBatch();      // many inserts in one transaction (one disk write instead of thousands)
     void endBatch();       // result of the last UpdateNewSongs
     int lastRemoved() const { return newRemoved; }
@@ -206,6 +208,8 @@ private:
     void dropIndex();
 
 private:
+    std::atomic<quint64> revision{0}; // odd during a batch, even after commit/rollback
+    QMap<QString, double> typicalCache;
     QSqlDatabase db;
     Song *song;
     SearchType searchType;

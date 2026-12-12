@@ -24,7 +24,7 @@ public:
 
     void clear();
     bool read(const QString &file, bool seekFileChunkID = false);
-    bool read(QFile *in, bool seekFileChunkID = false);
+    bool read(QIODevice *in, bool seekFileChunkID = false);
 
     int formatType() { return fFormatType; }
     int numberOfTracks() { return fNumOfTracks; }

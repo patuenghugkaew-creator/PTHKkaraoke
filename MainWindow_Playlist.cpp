@@ -1,5 +1,7 @@
 // MainWindow: Medley dialogs, playlist editing, on-screen frames
 #include "MainWindow_p.h"
+#include <QThreadPool>
+#include <QFile>
 
 // Opens the Medley settings (BPM / transition bars / drum fill pattern).
 // Works whether Medley is currently ON or OFF; OK always turns Medley ON
@@ -780,6 +782,38 @@ void MainWindow::showCurrentTime()
 
 void MainWindow::setFrameSearch(Song *s)
 {
+    // Warm only a settled selection. Never queue behind the SoundFont reads.
+    const auto serial = ++previewRevision;
+    const QString type = s->songType(), path = s->path();
+    if (!path.isEmpty() && (type == "NCN" || type == "KAR" || type == "EMK" || type == "SIB" || type == "HNK")) {
+        QTimer::singleShot(150, this, [this, serial, type, path]() {
+            if (serial != previewRevision || !ui->frameSearch->isVisible()) return;
+            const QString root = type == "NCN" ? db->ncnPath() : type == "KAR" ? db->karPath()
+                               : type == "SIB" ? db->sibPath() : db->hnkPath();
+            static QThreadPool pool;
+            pool.setMaxThreadCount(1);
+            pool.clear();
+            pool.start([root, path, type]() {
+                auto warm = [](const QString &p) {
+                    if (p.isEmpty() || QDir::fromNativeSeparators(p).startsWith("//")) return false;
+                    QFile f(p);
+                    if (!f.open(QIODevice::ReadOnly)) return false;
+                    f.read(2 * 1024 * 1024);
+                    return true;
+                };
+                if (type == "NCN") {
+                    if (warm(root + path)) {
+                        warm(SongDatabase::getCurFilePath(root + path));
+                        warm(SongDatabase::getLyrFilePath(root + path));
+                    }
+                } else if (type == "KAR" || type == "HNK") {
+                    warm(root + path);
+                } else if (!warm(path) && !root.isEmpty() && !warm(root + path)) {
+                    warm(root + "/" + path);
+                }
+            });
+        });
+    }
     if (searchChips)
         searchChips->setCurrent(int(db->currentSearchType()));
     ui->lbId->setText(s->id());

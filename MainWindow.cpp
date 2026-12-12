@@ -1,6 +1,7 @@
 // MainWindow: construction / destruction, play(), help.
 // The rest of MainWindow is split by topic into MainWindow_*.cpp (see CLAUDE.md).
 #include "MainWindow_p.h"
+#include <QBuffer>
 #include <windows.h>
 #include <psapi.h>
 
@@ -1746,21 +1747,12 @@ void MainWindow::play(int index, int position)
             return;
         }
 
-        QFile mid(TEMP_MIDI_DIR_PATH);
-        if (mid.exists())
-            mid.remove();
-
-        mid.open(QFile::ReadWrite);
-        mid.write(emk.midData);
-        mid.close();
-
-        if (!player->load(TEMP_MIDI_DIR_PATH, true)) {
+        QBuffer mid;
+        mid.setData(emk.midData);
+        if (mid.size() < 14 || !player->load(mid, true)) {
             songUnplayable(tr("ไฟล์อาจเสียหายไม่สามารถอ่านได้"));
-            mid.remove();
             return;
         }
-
-        mid.remove();
 
         lyrWidget->setLyrics(Utils::readLyrics(emk.lyrData),
             Utils::readCurFile(emk.curData, player->midiFile()->resorution()));
@@ -1820,21 +1812,12 @@ void MainWindow::play(int index, int position)
             return;
         }
 
-        QFile mid(TEMP_MIDI_DIR_PATH);
-        if (mid.exists())
-            mid.remove();
-
-        mid.open(QFile::ReadWrite);
-        mid.write(sib.midData);
-        mid.close();
-
-        if (!player->load(TEMP_MIDI_DIR_PATH, true)) {
+        QBuffer mid;
+        mid.setData(sib.midData);
+        if (mid.size() < 14 || !player->load(mid, true)) {
             songUnplayable(tr("ไฟล์อาจเสียหายไม่สามารถอ่านได้"));
-            mid.remove();
             return;
         }
-
-        mid.remove();
 
         lyrWidget->setLyrics(Utils::readLyrics(sib.lyrData),
             Utils::readCurFile(sib.curData, player->midiFile()->resorution()));
@@ -1851,21 +1834,12 @@ void MainWindow::play(int index, int position)
             return;
         }
 
-        QFile mid(TEMP_MIDI_DIR_PATH);
-        if (mid.exists())
-            mid.remove();
-
-        mid.open(QFile::ReadWrite);
-        mid.write(HNKFile::midData(p));
-        mid.close();
-
-        if (!player->load(TEMP_MIDI_DIR_PATH, true)) {
+        QBuffer mid;
+        mid.setData(HNKFile::midData(p));
+        if (mid.size() < 14 || !player->load(mid, true)) {
             songUnplayable(tr("ไฟล์อาจเสียหายไม่สามารถอ่านได้"));
-            mid.remove();
             return;
         }
-
-        mid.remove();
 
         lyrWidget->setLyrics(Utils::readLyrics(HNKFile::lyrData(p)),
             Utils::readCurFile(HNKFile::curData(p), player->midiFile()->resorution()));

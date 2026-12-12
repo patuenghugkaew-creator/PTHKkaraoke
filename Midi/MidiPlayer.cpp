@@ -293,6 +293,12 @@ bool MidiPlayer::setMidiIn(int portNumber)
 
 bool MidiPlayer::load(const QString &file, bool seekFileChunkID)
 {
+    QFile input(file);
+    return load(input, seekFileChunkID);
+}
+
+bool MidiPlayer::load(QIODevice &file, bool seekFileChunkID)
+{
     if (!isPlayerStopped())
         stop(true);
 

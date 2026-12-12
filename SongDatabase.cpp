@@ -1,3 +1,4 @@
+#include <QSqlError>
 #include <QTextCodec>
 #include "PTHKCore.h"
 #include "SongDatabase.h"
@@ -193,6 +194,7 @@ void SongDatabase::rememberSongLoudness(const QString &type, const QString &path
 {
     if (!db.isOpen() || path.isEmpty())
         return;
+    typicalCache.clear();
     writeSongPref(db, type, path, "loudness", std::round(lufs * 10.0) / 10.0);
 }
 
@@ -207,6 +209,9 @@ double SongDatabase::typicalLoudness(const QStringList &types)
 {
     if (!db.isOpen() || types.isEmpty())
         return std::nan("");
+    const auto key = types.join(QChar(0));
+    auto hit = typicalCache.constFind(key);
+    if (hit != typicalCache.constEnd()) return hit.value();
     QStringList marks;
     for (int i = 0; i < types.size(); i++)
         marks << "?";
@@ -219,10 +224,11 @@ double SongDatabase::typicalLoudness(const QStringList &types)
         while (q.next())
             v << q.value(0).toDouble();
     q.finish();
-    if (v.size() < 3)
-        return std::nan("");
+    if (q.lastError().isValid()) return std::nan("");
     std::sort(v.begin(), v.end());
-    return v[v.size() / 2];
+    const double median = v.size() < 3 ? std::nan("") : v[v.size() / 2];
+    typicalCache.insert(key, median);
+    return median;
 }
 
 void SongDatabase::removeSongFile(const QString &type, const QString &path)
@@ -509,7 +515,7 @@ SongDatabase::CodeStats SongDatabase::assignArtistCodes(qint64 start, int reserv
     ensureCodeTables(db);
     CodeStats st;
     QSqlQuery q(db);
-    db.transaction();
+    beginBatch();
     if (fresh) {
         q.exec("DELETE FROM artist_codes");
         q.exec("DELETE FROM code_blocks");
@@ -613,7 +619,7 @@ SongDatabase::CodeStats SongDatabase::assignArtistCodes(qint64 start, int reserv
             }
         }
     }
-    db.commit();
+    endBatch();
 
     const CodeStats now = artistCodeStats();
     st.songs = now.songs;
@@ -1042,7 +1048,7 @@ int SongDatabase::importSibDatabase(const QString &datPath, const QString &sibBa
 
     QSet<QString> existingKeys = songNameArtistKeys();
     int added = 0;
-    db.transaction();
+    beginBatch();
     QSqlQuery query(db);
     query.prepare("INSERT INTO songs VALUES (?, ?, ?, ?, ?, ?, ?, ?);");
 
@@ -1092,7 +1098,7 @@ int SongDatabase::importSibDatabase(const QString &datPath, const QString &sibBa
         }
     }
 
-    db.commit();
+    endBatch();
     return added;
 }
 
@@ -1458,7 +1464,7 @@ void SongDatabase::fillCache()
     QSqlQuery q(db);
     q.exec(QString("PRAGMA cache_size = -%1").arg(want));
     // Warm both the preference table and its lookup index before the first song.
-    if (q.exec("SELECT count(loudness) FROM song_prefs NOT INDEXED")) q.next();
+    typicalLoudness({"NCN", "EMK", "SIB", "HNK", "KAR"});
     if (q.exec("SELECT count(*) FROM song_prefs WHERE songtype >= ''")) q.next();
     // (path comes after the long lyrics column: left out, its overflow pages are not needed)
     for (const char *sql : { "SELECT count(*) FROM songs WHERE (id || name || artist || songtype) LIKE '%\x01%'",
@@ -1887,7 +1893,7 @@ void SongDatabase::run()
     q.finish();
     q.clear();
 
-    db.transaction();
+    beginBatch();
 
     if (!mediaOnly)
         dropIndex();
@@ -2013,7 +2019,7 @@ void SongDatabase::run()
     }
 
 
-    db.commit();
+    endBatch();
 
     createIndex();
 
@@ -2103,7 +2109,7 @@ void SongDatabase::runNewSongs()
     upCount = todo.size();
     emit updateCountChanged(upCount);
     upTing = true;
-    db.transaction();
+    beginBatch();
 
     for (const QString &k : known) {
         if (seen.contains(k))
@@ -2172,7 +2178,7 @@ void SongDatabase::runNewSongs()
         }
     }
 
-    db.commit();
+    endBatch();
     upTing = false;
 }
 
@@ -2188,8 +2194,16 @@ QSet<QString> SongDatabase::songPaths(const QString &type)
     return out;
 }
 
-void SongDatabase::beginBatch() { db.transaction(); }
-void SongDatabase::endBatch()   { db.commit(); }
+void SongDatabase::beginBatch()
+{
+    ++revision;
+    db.transaction();
+}
+void SongDatabase::endBatch()
+{
+    if (!db.commit()) db.rollback();
+    ++revision;
+}
 
 QString SongDatabase::makeSongKey(const QString &name, const QString &artist)
 {

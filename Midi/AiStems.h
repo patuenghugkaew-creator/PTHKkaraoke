@@ -1038,7 +1038,9 @@ private:
                 return;
             lastTry = now;
             const QString f = track->file;
-            if (!file.open(AiStemMaker::stemPath(f), false, false))
+            // An older <file>.ai.wav (the copy downloaded again) is not read: held open, the new one
+            // could not take its name when the AI finished ("บันทึกไฟล์ไม่ได้", 2026-12-12)
+            if (!AiStemMaker::hasStems(f) || !file.open(AiStemMaker::stemPath(f), false, false))
                 file.open(AiStemMaker::partPath(f), false, false);
             if (!file.isOpen())
                 return;

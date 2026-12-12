@@ -447,6 +447,7 @@ private:
     // "ค้นจากเนื้อร้อง" (LyricsIndex.h): the index builder, and the search running in the background
     class LyricsIndex *lyricsIndex = nullptr;
     QTimer *lyricsSearchTimer = nullptr;        // waits for a pause in the typing
+    quint64 previewRevision = 0;
     class QThreadPool *lyricsPool = nullptr;
     int lyricsSearchGen = 0;                    // only the newest search's answer is shown
     QString lyricsSearchText;
@@ -519,6 +520,9 @@ private:
     double songLevelTarget = -10.0;         // LUFS at the output, settings "SongLevelOut"
     QTimer *songLevelTimer = nullptr;       // first play: sets the gain once ~10 s of music was heard
     QString levelType, levelPath;           // the song being measured
+    // "type|path" of the playing song this level belongs to: a YouTube song played from its copy
+    // becomes the copy (setCopySong) and keeps its level, so the cut button still reaches it
+    QString levelSong;
     bool levelKnown = false;                // its loudness came from the database / its file
     bool levelAdjusted = false;             // measured while playing, gain set
     bool levelCarried = false;              // went on from the online song's level: later changes glide slowly

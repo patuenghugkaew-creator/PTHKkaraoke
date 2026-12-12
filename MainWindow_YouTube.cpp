@@ -183,6 +183,7 @@ Song MainWindow::copySongFor(const QString &file, bool *inLibrary) const
 void MainWindow::setCopySong(const QString &file)
 {
     const int keepKey = playingSong.transpose();    // the online song's key goes on with the copy
+    const QString before = playingSong.songType() + "|" + playingSong.path();
     bool found = false;
     Song copy = copySongFor(file, &found);      // (Song's getters are not const)
     if (found) {
@@ -193,6 +194,10 @@ void MainWindow::setCopySong(const QString &file)
     }
     if (keepKey != 0)
         playingSong.setTranspose(keepKey);
+    // the song's level goes on with its copy: the cut button turned on while a YouTube song played
+    // from its copy changed nothing, and the gain stayed for the song with its voice (2026-12-12)
+    if (!levelPath.isEmpty() && levelSong == before)
+        levelSong = playingSong.songType() + "|" + playingSong.path();
 }
 
 void MainWindow::playLocalCopy(const QString &file, qint64 atMs, bool paused)

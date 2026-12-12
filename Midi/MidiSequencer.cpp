@@ -645,10 +645,16 @@ void MidiSequencer::setSingleTempo(bool single)
 
 bool MidiSequencer::load(const QString &file, bool seekFileChunkID)
 {
+    QFile input(file);
+    return load(input, seekFileChunkID);
+}
+
+bool MidiSequencer::load(QIODevice &file, bool seekFileChunkID)
+{
     if (!_stopped)
         stop();
 
-    if (!_midi->read(file, seekFileChunkID))
+    if (!_midi->read(&file, seekFileChunkID))
         return false;
     if (_midi->events().isEmpty())
         return false;           // a broken / empty file: nothing to play (and no last event)

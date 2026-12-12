@@ -9,20 +9,20 @@ bool isGreaterThan(MidiEvent* e1, MidiEvent* e2)
 {
     return (e1->tick() < e2->tick());
 }
-quint16 readUInt16(QFile *in) {
+quint16 readUInt16(QIODevice *in) {
     unsigned char buffer[2];
     in->read((char*)&buffer, 2);
     return ((uint16_t)(buffer[0]) << 8) | (uint16_t)(buffer[1]);
 }
 
-quint32 readUInt32(QFile *in) {
+quint32 readUInt32(QIODevice *in) {
     unsigned char buffer[4];
     in->read((char*)&buffer, 4);
     return ((uint32_t)(buffer[0]) << 24) | ((uint32_t)(buffer[1]) << 16) |
            ((uint32_t)(buffer[2]) << 8) | (uint32_t)(buffer[3]);
 }
 
-quint32 readVariableLengthQuantity(QFile *in) {
+quint32 readVariableLengthQuantity(QIODevice *in) {
     unsigned char b;
     uint32_t value = 0;
     do {
@@ -85,9 +85,9 @@ bool MidiFile::read(const QString &file, bool seekFileChunkID)
     return read(&in, seekFileChunkID);
 }
 
-bool MidiFile::read(QFile *in, bool seekFileChunkID)
+bool MidiFile::read(QIODevice *in, bool seekFileChunkID)
 {
-    if (!in->exists() || !in->open(QFile::ReadOnly))
+    if (!in->open(QIODevice::ReadOnly))
         return false;
 
     clear();

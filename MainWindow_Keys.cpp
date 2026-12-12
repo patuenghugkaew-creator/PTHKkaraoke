@@ -808,6 +808,9 @@ void MainWindow::searchLyricsLater(const QString &text, bool quiet)
                 lyricsPool = new QThreadPool(this);
                 lyricsPool->setMaxThreadCount(1);
             }
+            // Shared-cache readers can see uncommitted songs. Retry across a batch.
+            const auto revision = db->batchRevision();
+            if (revision & 1) { lyricsSearchTimer->start(); return; }
             const int gen = ++lyricsSearchGen;
             const QString t = lyricsSearchText, file = lyricsDbPath(), songsFile = db->database()->databaseName();
             QPointer<MainWindow> self(this);
@@ -815,7 +818,7 @@ void MainWindow::searchLyricsLater(const QString &text, bool quiet)
             const auto cached = merge ? db->cachedRows() : QVector<qint64>();
             const QString exact = merge && cached.isEmpty() ? db->searchText() : QString();
             lyricsPool->clear(); // discard queued work for previous keystrokes
-            lyricsPool->start([self, gen, t, file, songsFile, cached, exact]() {
+            lyricsPool->start([self, gen, revision, t, file, songsFile, cached, exact]() {
                 QElapsedTimer clock;
                 clock.start();
                 auto keys = LyricsIndex::find(file, t);
@@ -825,9 +828,13 @@ void MainWindow::searchLyricsLater(const QString &text, bool quiet)
                 auto names = cached;
                 const QVector<qint64> rows = SongDatabase::rowsForKeys(songsFile, keys, exact, names);
                 const qint64 ms = clock.elapsed();
-                QMetaObject::invokeMethod(qApp, [self, gen, t, rows, names, ms]() {
+                QMetaObject::invokeMethod(qApp, [self, gen, revision, t, rows, names, ms]() {
                     if (!self || gen != self->lyricsSearchGen)
                         return;                     // typed on since: a newer search is coming
+                    if (revision != self->db->batchRevision()) {
+                        self->lyricsSearchTimer->start();
+                        return;
+                    }
                     self->onLyricsFound(t, rows, names, ms);
                 }, Qt::QueuedConnection);
             });

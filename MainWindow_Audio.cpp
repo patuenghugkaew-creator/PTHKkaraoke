@@ -504,7 +504,7 @@ void MainWindow::songLevelCutChanged()
 {
     if (levelPath.isEmpty() || !audioSongLevel)
         return;
-    if (levelPath != playingSong.path() || levelType != playingSong.songType())
+    if (levelSong != playingSong.songType() + "|" + playingSong.path())
         return;                                 // a new song is being set up (startSongLevel follows)
     const bool cut = songLevelCutHeard();
     if (cut == levelCut)
@@ -599,6 +599,7 @@ void MainWindow::startSongLevel(bool carryOn)
     if (audioSongLevel)
         uiLog(QString("audio mode %1, target %2 LUFS, MIDI FX bypass").arg(audioSoundMode).arg(audioTarget));
     levelPath = playingSong.path();
+    levelSong = levelType + "|" + levelPath;
     levelKnown = false;
     levelAdjusted = false;
     levelRefines = 0;

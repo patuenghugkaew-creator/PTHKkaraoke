@@ -40,6 +40,7 @@ public:
     void setSingleTempo(bool single);
 
 
+    bool load(QIODevice &file, bool seekFileChunkID);
     bool load(const QString &file, bool seekFileChunkID = false);
     void stop(bool resetPos = false);
 

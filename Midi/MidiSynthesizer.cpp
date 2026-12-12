@@ -169,6 +169,7 @@ MidiSynthesizer::MidiSynthesizer(QObject *parent) : QObject(parent)
 
 MidiSynthesizer::~MidiSynthesizer()
 {
+    sfPreloads.cancel();
     timer.stop();
 
     {
@@ -188,7 +189,6 @@ MidiSynthesizer::~MidiSynthesizer()
         close();
 
     // Free soundfont
-    waitPreloads();
     for (HSOUNDFONT f : synth_HSOUNDFONT) {
         BASS_MIDI_FontUnload(f, -1, -1);
         BASS_MIDI_FontFree(f);
@@ -794,7 +794,7 @@ void MidiSynthesizer::removeSoundfont(int sfIndex)
     if (sfIndex < 0 || sfIndex >= synth_HSOUNDFONT.count())
         return;
 
-    waitPreloads();
+    sfPreloads.cancel(synth_HSOUNDFONT.at(sfIndex));
     HSOUNDFONT sf = synth_HSOUNDFONT.takeAt(sfIndex);
     BASS_MIDI_FontUnload(sf, -1, -1);
     BASS_MIDI_FontFree(sf);
@@ -968,17 +968,31 @@ void MidiSynthesizer::setLoadAllSoundfont(bool loadAll)
 
 void MidiSynthesizer::preloadFont(HSOUNDFONT sf)
 {
-    sfPreloads.push_back(diskQueue([sf]() {
+    sfPreloads.add(sf, diskQueue, [sf](const std::atomic<bool> &stop) {
         // Only prefetch at background I/O priority. Restore it before the next diskQueue job.
 #ifdef _WIN32
         HANDLE thread = GetCurrentThread();
         const bool background = SetThreadPriority(thread, THREAD_MODE_BACKGROUND_BEGIN) != FALSE;
 #endif
-        BASS_MIDI_FontLoad(sf, -1, -1);
+        // One preset at a time, so closing (stop) waits for a few MB, not a whole 450 MB font
+        BASS_MIDI_FONTINFO fi;
+        std::vector<DWORD> presets;
+        if (BASS_MIDI_FontGetInfo(sf, &fi) && fi.presets > 0) {
+            presets.resize(fi.presets);
+            if (!BASS_MIDI_FontGetPresets(sf, presets.data()))
+                presets.clear();
+        }
+        if (presets.empty())
+            BASS_MIDI_FontLoad(sf, -1, -1);
+        for (const DWORD p : presets) {
+            if (stop.load())
+                break;
+            BASS_MIDI_FontLoad(sf, int(LOWORD(p)), int(HIWORD(p)));
+        }
 #ifdef _WIN32
         if (background) SetThreadPriority(thread, THREAD_MODE_BACKGROUND_END);
 #endif
-    }));
+    });
 }
 
 namespace {
@@ -1037,13 +1051,6 @@ void MidiSynthesizer::warmFile(const QString &file, std::function<void(qint64 ms
     });
 }
 
-void MidiSynthesizer::waitPreloads()
-{
-    for (std::future<void> &f : sfPreloads)
-        if (f.valid())
-            f.wait();
-    sfPreloads.clear();
-}
 
 void MidiSynthesizer::setStripSoundfont(InstrumentType t, const QString &sfPath, bool apply)
 {
