@@ -174,7 +174,7 @@ void MainWindow::applyConfigLive()
         BASS_SetConfig(BASS_CONFIG_BUFFER, synBuf);
 
         synth->setVoices(app.value("SynthVoices", 500).toInt());
-        synth->setSincInterpolation(app.value("SynthSinc", true).toBool());
+        synth->setSincInterpolation(PerfMode::sinc(app.value("SynthSinc", true).toBool()));
         synth->setReverbStrong(app.value("ReverbStrong", false).toBool());
         synth->setClearSound(app.value("ClearSound", 1).toInt());
 
@@ -194,7 +194,7 @@ void MainWindow::applyConfigLive()
 
     // ---- 2. soundfonts (list, volumes, preset maps)
     {
-        synth->setLoadAllSoundfont(app.value("SynthSoundfontsLoadAll", false).toBool());
+        synth->setLoadAllSoundfont(PerfMode::loadAllSoundfonts(app.value("SynthSoundfontsLoadAll", false).toBool()));
 
         const QStringList want = app.value("SynthSoundfonts", QStringList()).toStringList();
         if (synth->soundfontFiles() != want) {

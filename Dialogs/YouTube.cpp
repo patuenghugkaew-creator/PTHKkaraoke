@@ -1,5 +1,6 @@
 #include "Config.h"
 #include "YouTube.h"
+#include "PerfMode.h"
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -1650,7 +1651,7 @@ void YouTubePlayer::playVideo(const QString &videoId, int volume)
     stuckMs = 0;
 
     const int clampedVol = qBound(0, volume, 100);
-    const QString vq = QSettings().value("YtVideoQuality", "hd720").toString();
+    const QString vq = PerfMode::onlineQuality(QSettings().value("YtVideoQuality", "hd720").toString());   // low-spec mode: smaller
     const bool showCc = QSettings().value("YtShowSubtitles", false).toBool();
     subtitlesVisible = showCc;
 

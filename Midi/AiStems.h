@@ -223,6 +223,18 @@ public:
     }
     bool yieldingToVideo() const { return yielding.load(); }
 
+    // Low-spec mode: at most this many CPU threads for the model (0 = the usual 2..4)
+    void setMaxThreads(int n) { maxThreads.store(n); }
+    // Seconds to make one window (~5.76 s of song) with the model in use, measured here (-1: not
+    // yet), and which one it is ("light_cpu", "hq_gpu", ...).
+    double measuredWindowSec(QString *what = nullptr) const
+    {
+        std::lock_guard<std::mutex> lock(measMx);
+        if (what)
+            *what = measWhat;
+        return measSec.load();
+    }
+
     // The song file is about to be deleted: stop work on it and close its stems files. A window being
     // made is cancelled; waits up to 6 s for the maker to let go. False if it still holds the song.
     bool forget(const QString &file)
@@ -413,7 +425,9 @@ private:
             // 4 = 4.0 s, 8 = 4.0 s, 12 = 3.7 s - and with the program running, 12 threads were slower
             // (5.7 s) and made the whole PC sluggish. One count also means no model reload each time
             // a video starts / stops (the count used to change with it).
-            const int threads = (std::max)(2, (std::min)(4, cores / 2));
+            int threads = (std::max)(2, (std::min)(4, cores / 2));
+            if (maxThreads.load() > 0)
+                threads = (std::min)(threads, maxThreads.load());
             QString err;
             QElapsedTimer openClock;
             openClock.start();
@@ -432,6 +446,13 @@ private:
                 sepThreads = threads;
                 if (onLog)
                     onLog(QString("AI maker: model %1 on %2, %3 threads").arg(job->key).arg(gpu ? "GPU" : "CPU").arg(threads));
+                {
+                    std::lock_guard<std::mutex> lock(measMx);
+                    const QString what = job->key + (gpu ? "_gpu" : "_cpu");
+                    if (what != measWhat)
+                        measSec.store(-1.0);
+                    measWhat = what;
+                }
                 sepKey = job->key;
                 sepGpu = gpu;
                 sepModels = models;
@@ -775,7 +796,10 @@ private:
                 sepFailed = true;               // the model failed (not the decoding)
                 return false;
             }
-            winSec = 0.7 * winSec + 0.3 * (GetTickCount() - t0) / 1000.0;
+            const double took = (GetTickCount() - t0) / 1000.0;
+            winSec = 0.7 * winSec + 0.3 * took;
+            const double was = measSec.load();
+            measSec.store(was < 0 ? took : 0.7 * was + 0.3 * took);
         }
 
         const bool prevDone = k > 0 && t.done[size_t(k - 1)].load();
@@ -875,6 +899,10 @@ private:
     QList<std::shared_ptr<Job>> background;
     std::atomic<long long> focusFrame{0};
     double winSec = 4.0;                        // time to make one window (maker thread)
+    std::atomic<double> measSec{-1.0};          // the same, only from windows really made here
+    mutable std::mutex measMx;
+    QString measWhat;                           // model and device of measSec
+    std::atomic<int> maxThreads{0};
     bool sepFailed = false;                     // makeWindow failed in the model (maker thread)
     std::atomic<bool> backgroundOn{true};
     std::atomic<bool> paced{false};
@@ -906,6 +934,8 @@ public:
     void setCut(bool on) { cut.store(on); }
     // where the AI sound is not made yet: the fast cut (true) or the plain sound, waiting (false)
     void setFallbackFast(bool on) { fallbackFast.store(on); }
+    // false: this song uses the fast cut only (the AI cannot keep up on this PC)
+    void setUseStems(bool on) { useStems.store(on); }
     void setLevels(float vocals, float music) { gV.store(vocals); gM.store(music); }
     // the source was moved (BASS_SYNC_SETPOS): its new position in frames
     void setPosition(long long frame)
@@ -930,7 +960,9 @@ public:
             w = 0.0f;
         }
         const bool on = cut.load();
-        fast.setEnabled(on && fallbackFast.load());
+        // Once the AI sound was heard in this song, places without it get the fast cut, not the
+        // voice: on a slow PC the AI fell behind and the song went loud / quiet with the voice.
+        fast.setEnabled(on && (fallbackFast.load() || everHeard));
         const long long p0 = pos.fetch_add(n);
         dry.assign(s, s + size_t(n) * 2);
         fast.process(s, size_t(n));             // s = fast cut (or the plain sound), `lat` late
@@ -940,7 +972,7 @@ public:
         const long long fa = (long long)std::floor(p0 * ratio);
         const long long fb = (long long)std::floor((p0 + n) * ratio) + 2;
         const long long ahead = (long long)(0.04 * AiVocalEngine::SR);
-        const bool valid = on && track && track->frameReady(fa) && track->frameReady(fb + ahead);
+        const bool valid = on && useStems.load() && track && track->frameReady(fa) && track->frameReady(fb + ahead);
         if (!valid && validCount == 0 && w == 0.0f) {
             for (int i = 0; i < n; ++i)         // AI not heard: keep the delay line in step
                 pushDelay(0.0f, 0.0f, 0);
@@ -974,6 +1006,8 @@ public:
             s[size_t(i) * 2 + 1] = dR * w + s[size_t(i) * 2 + 1] * (1.0f - w);
         }
         heard.store(w > 0.5f);
+        if (w > 0.5f)
+            everHeard = true;
     }
 
 private:
@@ -1036,7 +1070,8 @@ private:
     StemFile file;
     DWORD lastTry = 0;
     float w = 0.0f, rampStep = 0.001f;
-    std::atomic<bool> cut{false}, fallbackFast{false};
+    std::atomic<bool> cut{false}, fallbackFast{false}, useStems{true};
+    bool everHeard = false;                     // DSP thread
     std::atomic<float> gV{0.0f}, gM{1.0f};
     std::atomic<long long> pos{0};
 };

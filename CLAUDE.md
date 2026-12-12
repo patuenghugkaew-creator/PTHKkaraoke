@@ -103,6 +103,7 @@ Notes:
 | `Dmx/` | DMX stage lights |
 | `Config.*` | Settings paths and portable mode (settings next to the exe; paths fixed when the drive letter changes) |
 | `Updater.h` | Update check and download (WinHTTP, GitHub Releases) |
+| `PerfMode.h` | Low-spec mode: PC level (normal / save / low) from CPU threads, RAM, GPU and AI speed; caps AI model, songs prepared ahead, YouTube picture size, "load all" soundfonts, sinc (setting `PerfMode`) |
 | `main.cpp` | Startup: Qt Quick software backend, WebEngine flags, splash |
 
 ## Settings

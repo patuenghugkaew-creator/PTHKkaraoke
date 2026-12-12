@@ -42,6 +42,7 @@
 #include "BASSFX/VSTFX.h"
 #include "version.h"
 #include "Config.h"
+#include "PerfMode.h"
 #include "Utils.h"
 #include "Theme.h"
 #include "Widgets/DialogSkin.h"
@@ -285,7 +286,7 @@ void loadSoundfonts(QSplashScreen *splash, MidiSynthesizer *synth)
 {
     QSettings settings(Config::CONFIG_APP_FILE_PATH, QSettings::IniFormat);
 
-    synth->setLoadAllSoundfont(settings.value("SynthSoundfontsLoadAll", false).toBool());
+    synth->setLoadAllSoundfont(PerfMode::loadAllSoundfonts(settings.value("SynthSoundfontsLoadAll", false).toBool()));
 
     // set soundfont to synth
     QStringList sfList = settings.value("SynthSoundfonts", QStringList()).toStringList();

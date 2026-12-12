@@ -116,10 +116,10 @@ void MainWindow::applyYtVocalCut()
     const bool keepVocal = keepIdleVocal();
     const bool cut = ui->chMix->isMuteVoice() && !keepVocal;
     // while the copy for the AI downloads, the online song is not cut (it is, with the AI, from the copy)
-    const bool ai = settings->value("YtCutAi", false).toBool() && !ytFetchOnline && !keepVocal;
+    const bool ai = settings->value("YtCutAi", false).toBool() && !ytFetchOnline && !keepVocal && !ytAiOffSong;
     AiVocalEngine::setDevicePreference(settings->value("YtAiDevice", 0).toInt());
     if (ai)
-        aiEngine->selectModel(settings->value("YtAiModel", "light").toString());
+        aiEngine->selectModel(PerfMode::aiModel(settings->value("YtAiModel", "light").toString()));
     ytAudio->setLevels(settings->value("YtVocalLevel", 0).toInt() / 100.0f,
                        settings->value("YtMusicLevel", 100).toInt() / 100.0f);
     const bool wasLatched = ytAiLatched;
@@ -238,6 +238,13 @@ void MainWindow::showYtVocalDialog()
     form->addRow(tr("วิธีตัด:"), rFast);
     form->addRow(QString(), rAi);
     form->addRow(tr("รุ่น AI:"), model);
+    if (PerfMode::level() >= PerfMode::Save) {
+        QLabel *perf = new QLabel(tr("โหมดเครื่อง \"%1\": ใช้ AI รุ่นเบาเสมอ (เปลี่ยนได้ที่ ตั้งค่า › คุณภาพเสียง › โหมดเครื่อง)")
+                                      .arg(PerfMode::name(PerfMode::level())), &dlg);
+        perf->setWordWrap(true);
+        perf->setStyleSheet("color: gray;");
+        form->addRow(QString(), perf);
+    }
 
     QComboBox *aiDev = new QComboBox(&dlg);
     aiDev->addItem(tr("อัตโนมัติ (แนะนำ - ใช้การ์ดจอถ้าเร็วกว่า)"), 0);

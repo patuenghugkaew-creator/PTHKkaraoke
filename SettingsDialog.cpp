@@ -20,6 +20,7 @@
 #include <bassmidi.h>
 
 #include "Config.h"
+#include "PerfMode.h"
 #include "Utils.h"
 #include "Midi/MidiHelper.h"
 #include "Midi/AsioOutput.h"
@@ -562,7 +563,7 @@ void SettingsDialog::initDeviceTab()
         g->addWidget(cbSinc, 4, 1);
         connect(cbSinc, QOverload<int>::of(&QComboBox::activated), this, [this, cbSinc, synth](int i) {
             const bool on = cbSinc->itemData(i).toBool();
-            synth->setSincInterpolation(on);
+            synth->setSincInterpolation(PerfMode::sinc(on));     // low-spec mode "low": linear
             settings->setValue("SynthSinc", on);
         });
         QComboBox *cbClear = new QComboBox(box);
@@ -578,7 +579,33 @@ void SettingsDialog::initDeviceTab()
             synth->setClearSound(m);
             settings->setValue("ClearSound", m);
         });
-        g->addWidget(note, 6, 0, 1, 2);
+        // low-spec mode (PerfMode.h): auto = the level detected on this PC
+        QComboBox *cbPerf = new QComboBox(box);
+        cbPerf->addItem(QString::fromUtf8("อัตโนมัติ (ตรวจพบ: %1)").arg(PerfMode::name(PerfMode::detected())), 0);
+        cbPerf->addItem(QString::fromUtf8("ปกติ (เต็มความสามารถ)"), 1);
+        cbPerf->addItem(QString::fromUtf8("ประหยัด (AI รุ่นเบา, ภาพ 480p, เตรียมล่วงหน้า 2 เพลง)"), 2);
+        cbPerf->addItem(QString::fromUtf8("ต่ำมาก (AI 2 เธรด, ภาพ 360p, เตรียม 1 เพลง, Linear)"), 3);
+        cbPerf->setCurrentIndex(qBound(0, PerfMode::choice(), 3));
+        cbPerf->setToolTip(QString::fromUtf8(
+            "ลดงานหนักบนเครื่องสเปกต่ำ: รุ่น AI ตัดเสียงร้อง, จำนวนเพลงที่เตรียมล่วงหน้า, ขนาดภาพ YouTube,\n"
+            "การโหลดซาวด์ฟอนต์ทั้งหมดเข้า RAM และการปรับระดับเสียงซาวด์ฟอนต์ (Sinc)"));
+        QLabel *perfInfo = new QLabel(box);
+        perfInfo->setWordWrap(true);
+        perfInfo->setStyleSheet("color: gray;");
+        auto showPerf = [perfInfo]() {
+            perfInfo->setText(QString::fromUtf8("เครื่องนี้: %1\nใช้อยู่: %2 (มีผลตั้งแต่เพลงถัดไป; โหลดซาวด์ฟอนต์ทั้งหมด: เมื่อเปิดโปรแกรมใหม่)")
+                                  .arg(PerfMode::describeThai(PerfMode::spec()), PerfMode::name(PerfMode::level())));
+        };
+        showPerf();
+        g->addWidget(new QLabel(QString::fromUtf8("โหมดเครื่อง :"), box), 6, 0);
+        g->addWidget(cbPerf, 6, 1);
+        g->addWidget(perfInfo, 7, 0, 1, 2);
+        connect(cbPerf, QOverload<int>::of(&QComboBox::activated), this, [this, cbPerf, synth, showPerf](int i) {
+            PerfMode::applyChoice(cbPerf->itemData(i).toInt());
+            synth->setSincInterpolation(PerfMode::sinc(settings->value("SynthSinc", true).toBool()));
+            showPerf();
+        });
+        g->addWidget(note, 8, 0, 1, 2);
         g->setColumnStretch(1, 1);
         vl->insertWidget(vl->indexOf(ui->groupBox_12) + 1, box);
         ui->groupBox_12->setVisible(false);   // "Midi Synthesizer" box (32-bit float, effects, latency) is not shown any more; the latency lives in the audio device panel
@@ -1917,7 +1944,7 @@ void SettingsDialog::onListSfCurrentRowChanged(int currentRow)
 
 void SettingsDialog::onChbSfLoadAllToggled(bool value)
 {
-    mainWin->midiPlayer()->midiSynthesizer()->setLoadAllSoundfont(value);
+    mainWin->midiPlayer()->midiSynthesizer()->setLoadAllSoundfont(PerfMode::loadAllSoundfonts(value));
     settings->setValue("SynthSoundfontsLoadAll", value);
 }
 

@@ -270,11 +270,14 @@ bool MainWindow::playYouTubeDownloaded()
 int MainWindow::ytCopyHeight(bool waiting)
 {
     const double kb = settings->value("YtNetSpeedKB", 0.0).toDouble();
+    int h;
     if (kb <= 0)
-        return waiting ? 360 : 480;             // not measured yet
-    if (waiting)
-        return kb >= 2000 ? 720 : kb >= 1100 ? 480 : 360;
-    return kb >= 800 ? 720 : kb >= 350 ? 480 : 360;
+        h = waiting ? 360 : 480;                // not measured yet
+    else if (waiting)
+        h = kb >= 2000 ? 720 : kb >= 1100 ? 480 : 360;
+    else
+        h = kb >= 800 ? 720 : kb >= 350 ? 480 : 360;
+    return (std::min)(h, PerfMode::maxCopyHeight());     // low-spec mode: smaller pictures
 }
 
 void MainWindow::ytRememberSpeed(double kbps)
@@ -511,6 +514,7 @@ void MainWindow::ytCopyPendingTick()
 // YouTube songs play online with YouTube's own embedded player, in place of the video
 void MainWindow::playYouTube()
 {
+    ytAiOffSong = false;
     if (playYouTubeDownloaded())
         return;
 #ifdef PTHK_WEBENGINE
@@ -610,12 +614,13 @@ void MainWindow::playYouTube()
                         AiVocalEngine::setDevicePreference(0);
                         aiEngine->reloadModel();
                         what = tr("ให้ AI ใช้การ์ดจอช่วย (คุณภาพเท่าเดิม)");
-                    } else if (settings->value("YtAiModel", "light").toString() != "light") {
+                    } else if (PerfMode::aiModel(settings->value("YtAiModel", "light").toString()) != "light") {
                         settings->setValue("YtAiModel", "light");
                         what = tr("เปลี่ยนเป็น AI รุ่นเบา");
                     } else {
-                        settings->setValue("YtCutAi", false);
-                        what = tr("เปลี่ยนเป็นตัดเสียงแบบเร็ว (ไม่ใช้ AI)");
+                        // for this song only: the next one tries the AI again (the setting stays)
+                        ytAiOffSong = true;
+                        what = tr("ใช้ตัดเสียงแบบเร็ว (ไม่ใช้ AI) จนจบเพลงนี้");
                     }
                     if (aiEngine) aiEngine->reset();
                     delayedFrames.clear();
@@ -873,9 +878,56 @@ bool MainWindow::aiReadyAtStart(const QString &file)
         return false;
     if (AiStemMaker::hasStems(file))
         return true;
+    if (aiTooSlowFor(file))
+        return true;                            // plays with the fast cut: nothing to wait for
     ensureAiStems();
     const std::shared_ptr<StemTrack> t = aiStems->track(file);
     return t && (t->complete.load() || (t->frameReady(0) && t->frameReady(10LL * AiVocalEngine::SR)));
+}
+
+// Seconds the AI maker needs for one window (~5.76 s of song) with the model and device it uses
+// now on this PC, measured while it worked (kept in the settings per PC); -1: never measured.
+double MainWindow::aiMakerSec()
+{
+    const QString model = PerfMode::aiModel(settings->value("YtAiModel", "light").toString());
+    const bool gpu = settings->value("YtAiDevice", 0).toInt() == 2 && !AiVocalEngine::gpuBroken();
+    const QString what = model + (gpu ? "_gpu" : "_cpu");
+    const QString key = "Perf/" + PerfMode::pcId() + "_maker_" + what;
+    const double kept = settings->value(key, -1.0).toDouble();
+    if (aiStems) {
+        QString w;
+        const double s = aiStems->measuredWindowSec(&w);
+        if (s > 0 && w == what) {
+            if (kept <= 0 || qAbs(s - kept) > 0.05 * kept)
+                settings->setValue(key, QString::number(s, 'f', 2));
+            return s;
+        }
+    }
+    return kept;
+}
+
+// One cut method per song: the AI maker is slower than the song plays (measured on this PC) and
+// most of the song is not made yet - it would fall behind, and the song went between the AI cut
+// and the voice. Such a song gets the fast cut from start to end. Unknown speed: the AI tries.
+bool MainWindow::aiTooSlowFor(const QString &file)
+{
+    if (file.isEmpty() || AiStemMaker::hasStems(file))
+        return false;
+    const double sec = aiMakerSec();
+    const double step = double(AiWindowSeparator::STEP) / AiVocalEngine::SR;
+    if (sec <= 0 || sec <= step * 0.85)
+        return false;
+    ensureAiStems();
+    const std::shared_ptr<StemTrack> t = aiStems->track(file);
+    if (t && t->complete.load())
+        return false;
+    if (t && t->ready.load() && t->nWin > 0) {
+        // mostly made ahead (in the queue): the rest is made before the song gets there
+        const int left = t->nWin - t->doneCount.load();
+        if (double(left) * sec <= 0.8 * double(t->nWin) * step)
+            return false;
+    }
+    return true;
 }
 
 void MainWindow::startYtPrep(const QString &id, const QString &file)
@@ -954,7 +1006,7 @@ void MainWindow::ytPrepGiveUp(const QString &why)
     playYouTube();
 }
 
-// every few seconds: the next 5 songs in the queue are made ready (their copy, then their AI), one
+// every few seconds: the next 5 songs in the queue (fewer in low-spec mode) are made ready (their copy, then their AI), one
 // download at a time and never in the way of the song that plays (idle music included)
 void MainWindow::ytQueueTick()
 {
@@ -970,7 +1022,8 @@ void MainWindow::ytQueueTick()
     const int from = remove_playlist ? 0 : playingIndex + 1;
     QStringList files;
     int taken = 0;
-    for (int i = qMax(0, from); i < playlist.size() && taken < 5; ++i) {
+    const int ahead = PerfMode::queueAhead();             // low-spec mode: fewer songs ahead
+    for (int i = qMax(0, from); i < playlist.size() && taken < ahead; ++i) {
         Song *s = playlist[i];
         if (!s || (s->songType() == playingSong.songType() && s->path() == playingSong.path()))
             continue;

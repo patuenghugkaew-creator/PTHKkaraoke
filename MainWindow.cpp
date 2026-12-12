@@ -8,6 +8,11 @@ MainWindow::MainWindow(QWidget *parent) :
     QMainWindow(parent),
     ui(new Ui::MainWindow)
 {
+    // Low-spec mode (PerfMode.h): this PC's level, before the soundfonts and the AI are set up
+    PerfMode::init(QFileInfo(YtTools::toolsDir()).absolutePath() + "/models");
+    uiLog(QString("PC level: %1 (detected %2, setting %3) - %4")
+          .arg(PerfMode::key(PerfMode::level()), PerfMode::key(PerfMode::detected()))
+          .arg(PerfMode::choice()).arg(PerfMode::describe(PerfMode::spec())));
 
     // List audio device and Init BASS
     {
@@ -43,7 +48,7 @@ MainWindow::MainWindow(QWidget *parent) :
     BASS_SetConfig(BASS_CONFIG_MIDI_VOICES, nVoices);
     // not with "load all" soundfonts: they stay in memory (see MidiSynthesizer::compactSoundfont)
     BASS_SetConfig(BASS_CONFIG_MIDI_COMPACT,
-                   !QSettings(Config::CONFIG_APP_FILE_PATH, QSettings::IniFormat).value("SynthSoundfontsLoadAll", false).toBool());
+                   !PerfMode::loadAllSoundfonts(QSettings(Config::CONFIG_APP_FILE_PATH, QSettings::IniFormat).value("SynthSoundfontsLoadAll", false).toBool()));
     // End Init BASS
 
 
@@ -318,7 +323,7 @@ MainWindow::MainWindow(QWidget *parent) :
         {
             synth->setVoices(settings->value("SynthVoices", 500).toInt());
             synth->setSampleRate(44100);
-            synth->setSincInterpolation(settings->value("SynthSinc", true).toBool());   // smooth sample pitch (clear highs)
+            synth->setSincInterpolation(PerfMode::sinc(settings->value("SynthSinc", true).toBool()));   // smooth sample pitch (clear highs)
             synth->setReverbStrong(settings->value("ReverbStrong", false).toBool());
             synth->setClearSound(settings->value("ClearSound", 1).toInt());   // owner's pick 2026-12-05: light
         }

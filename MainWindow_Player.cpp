@@ -680,8 +680,9 @@ void MainWindow::ensureAiStems()
         };
     }
     aiStems->configure(QFileInfo(YtTools::toolsDir()).absolutePath() + "/models",
-                       settings->value("YtAiModel", "light").toString(),   // same default as the settings page
+                       PerfMode::aiModel(settings->value("YtAiModel", "light").toString()),   // same default as the settings page
                        settings->value("YtAiDevice", 0).toInt() == 2);     // CPU unless "GPU" was chosen
+    aiStems->setMaxThreads(PerfMode::aiMakerThreads());
     updateAiStemsBackground();
 }
 
@@ -714,7 +715,7 @@ void MainWindow::resumeAiStems()
     if (!db)
         return;
     const QString models = QFileInfo(YtTools::toolsDir()).absolutePath() + "/models";
-    const QString model = settings->value("YtAiModel", "light").toString();
+    const QString model = PerfMode::aiModel(settings->value("YtAiModel", "light").toString());
     if (!QFile::exists(models + "/" + AiVocalEngine::model(model)->file))
         return;                                 // the AI was never used: nothing to go on with
     QString dir = QDir::fromNativeSeparators(db->videoPath());
@@ -780,6 +781,13 @@ bool MainWindow::startVideoAudioStream(const QString &path)
         const qint64 tEnsure = t.restart();
         videoStemMixer = new StemMixer(aiStems->track(path), freq);
         uiLog(QString("video sound: AI ready %1 ms, stems track %2 ms").arg(tEnsure).arg(t.elapsed()));
+        // one cut method for the whole song: on a PC where the AI is slower than the song, the
+        // fast cut from start to end (it used to go between the AI cut and the voice: loud / quiet)
+        videoAiFastSong = settings->value("YtCutAi", false).toBool() && aiTooSlowFor(path);
+        if (videoAiFastSong)
+            uiLog(QString("video sound: AI too slow on this PC (%1 s per %2 s window, level %3), fast cut for the whole song: %4")
+                  .arg(aiMakerSec(), 0, 'f', 2).arg(double(AiWindowSeparator::STEP) / AiVocalEngine::SR, 0, 'f', 2)
+                  .arg(PerfMode::key(PerfMode::level()), QFileInfo(path).fileName()));
         BASS_ChannelSetDSP(videoAudioStream, &MainWindow::videoVocalDspCallback, this, 0);
         BASS_ChannelSetSync(videoAudioStream, BASS_SYNC_SETPOS | BASS_SYNC_MIXTIME, 0, &MainWindow::videoSetPosSync, this);
     }
@@ -848,7 +856,8 @@ void MainWindow::applyVideoVocalCut()
     const bool aiMode = settings->value("YtCutAi", false).toBool();
     videoStemMixer->setLevels(settings->value("YtVocalLevel", 0).toInt() / 100.0f,
                               settings->value("YtMusicLevel", 100).toInt() / 100.0f);
-    videoStemMixer->setFallbackFast(!aiMode);   // AI mode: the voice stays until the AI is ready (no echo)
+    videoStemMixer->setFallbackFast(!aiMode || videoAiFastSong);   // AI mode: the voice stays until the AI is ready (no echo)
+    videoStemMixer->setUseStems(!videoAiFastSong);
     videoStemMixer->setCut(cut);
     if (audioMeter)
         audioMeter->setStemVocalGain(1.0f);
@@ -869,7 +878,7 @@ bool MainWindow::aiPrepareVideo() const
 {
     if (keepIdleVocal())
         return false;
-    return videoStemMixer && settings->value("YtCutAi", false).toBool()
+    return videoStemMixer && !videoAiFastSong && settings->value("YtCutAi", false).toBool()
            && (ui->chMix->isMuteVoice() || settings->value("YtAiPreStart", true).toBool());
 }
 

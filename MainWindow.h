@@ -177,6 +177,8 @@ public:
     void ytPrepTick();
     void ytPrepGiveUp(const QString &why);
     bool aiReadyAtStart(const QString &file);
+    double aiMakerSec();                        // AI maker: seconds per window on this PC (-1: not known)
+    bool aiTooSlowFor(const QString &file);     // the AI cannot keep up with this song: fast cut for all of it
     // songs in the queue are prepared while others play: their copies downloaded, their AI made
     QSet<QString> ytPrefetchFailed;
     void ytQueueTick();
@@ -407,6 +409,7 @@ private:
     class StemMixer *videoStemMixer = nullptr;  // vocal cut of video / MP3 songs: AI parts + fast cut (AiStems.h)
     QString videoAudioFile;                     // the file videoAudioStream plays
     bool aiCutNoticeShown = false;              // "AI is preparing" shown for this song
+    bool videoAiFastSong = false;               // this song: the fast cut from start to end (AI too slow here)
     class AiStemMaker *aiStems = nullptr;       // background AI separation of video songs
     class SibBackfill *sibFill = nullptr;
     // "ค้นจากเนื้อร้อง" (LyricsIndex.h): the index builder, and the search running in the background
@@ -452,6 +455,7 @@ private:
     // YouTube vocal cut: AI (separation, sound and picture a few seconds late) or fast
     AiVocalEngine *aiEngine = nullptr;
     int ytAiOverload = 0;               // 2-second periods in a row the AI was busy all the time
+    bool ytAiOffSong = false;           // the live AI could not keep up: fast cut for the rest of this song
     bool ytAiLatched = false;           // AI was used: it keeps running, so the cut key works at once
     void applyYtVocalCut();             // after the cut key / settings changed
     void showYtVocalDialog();

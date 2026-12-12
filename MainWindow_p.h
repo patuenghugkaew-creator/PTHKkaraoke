@@ -119,6 +119,7 @@ inline void uiLog(const QString &line)
 }
 
 #include "Midi/AiStems.h"
+#include "PerfMode.h"
 #include "Midi/AudioBandMeter.h"
 #include "SibBackfill.h"
 #include "LyricsIndex.h"
